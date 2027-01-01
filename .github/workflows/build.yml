@@ -37,6 +37,7 @@ jobs:
   walkthrough:
     runs-on: macos-26
     timeout-minutes: 45
+    permissions: { contents: write }
     steps:
       - uses: actions/checkout@v7
       - run: brew install xcodegen && xcodegen generate
@@ -51,9 +52,21 @@ jobs:
       - name: Collect screenshots
         if: always()
         run: xcrun xcresulttool export attachments --path build/result.xcresult --output-path shots
-      - uses: actions/upload-artifact@v7
+      - name: Save screenshots to the ci-screenshots branch
         if: always()
-        with: { name: screenshots, path: shots }
+        run: |
+          python3 - <<'PY'
+          import json, os
+          for test in json.load(open("shots/manifest.json")):
+              for a in test["attachments"]:
+                  name = a["suggestedHumanReadableName"].split("_")[0]
+                  if name[:2].isdigit() or a.get("isAssociatedWithFailure"):
+                      os.rename("shots/" + a["exportedFileName"], "shots/" + name.replace(" ", "-").split(".")[0] + os.path.splitext(a["exportedFileName"])[1])
+          PY
+          mkdir branch && cp shots/*.png branch/ && cd branch
+          git init -q -b ci-screenshots && git add . 
+          git -c user.name=build -c user.email=build@localhost commit -qm "Screens from build ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-screenshots
 
   release:
     # Only a version that passed everything is offered for download.

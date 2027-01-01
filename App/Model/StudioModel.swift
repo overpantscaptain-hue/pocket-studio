@@ -307,7 +307,11 @@ final class StudioModel {
         let failure = audio.recorder.failure
         try? audio.start()
         pushToEngine()
-        guard let recorded, let anchor else { abandonTake(); return }
+        guard let recorded, let anchor else {
+            abandonTake()
+            problem = problem ?? "Nothing came in from the microphone, so there's no take to keep. Check “Record with” in the headphones panel and try again."
+            return
+        }
         do {
             let file = try await normalize(recorded)
             try addSource(file)
