@@ -11,17 +11,18 @@ struct ProjectsView: View {
     var body: some View {
         @Bindable var library = library
         ZStack {
+            Theme.background.ignoresSafeArea()
             if let open {
                 StudioView(model: open) {
                     await open.close()
-                    self.open = nil
                     library.refresh()
+                    withAnimation(.easeOut(duration: 0.2)) { self.open = nil }
                 }
+                .transition(.opacity)
             } else {
-                list
+                list.transition(.opacity)
             }
         }
-        .background(Color(white: 0.09).ignoresSafeArea())
         .problemAlert($library.problem)
         .alert("Rename song", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)
@@ -36,67 +37,96 @@ struct ProjectsView: View {
 
     private var list: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Text("POCKET STUDIO").font(.system(size: 20, weight: .heavy)).kerning(2)
+                    Text("Songs").font(.system(size: 26, weight: .bold)).foregroundStyle(Theme.text).accessibilityAddTraits(.isHeader)
                     Spacer()
-                    Button { if let folder = library.create() { openSong(folder) } } label: { Label("New song", systemImage: "plus") }
-                        .buttonStyle(PadButtonStyle(lit: Theme.amber, width: 130, height: 40))
+                    Button("New song") { if let folder = library.create() { openSong(folder) } }.buttonStyle(FlatButtonStyle(isProminent: true))
                 }
                 if library.songs.isEmpty {
-                    ContentUnavailableView("No songs yet", systemImage: "waveform", description: Text("Tap New song to start your first one."))
-                        .padding(.top, 40)
+                    VStack(spacing: 6) {
+                        Text("No songs yet").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text)
+                        Text("Start one and record straight from your phone's mic.").font(.system(size: 13)).foregroundStyle(Theme.secondary)
+                    }
+                    .frame(maxWidth: .infinity).padding(.top, 90)
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 12)], spacing: 12) {
                     ForEach(library.songs) { song in card(song) }
                 }
             }
-            .padding()
+            .padding(.horizontal, 8).padding(.vertical, 20)
         }
     }
 
     private func card(_ song: ProjectSummary) -> some View {
         Button { openSong(song.folder) } label: {
-            HStack(spacing: 12) {
-                CassetteIcon().frame(width: 62, height: 40)
+            VStack(alignment: .leading, spacing: 0) {
+                ArrangementPreview(song: song).frame(height: 88).background(Theme.lane)
+                Rectangle().fill(.black).frame(height: 1)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(song.name).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
-                    Text(song.problem ?? "\(clock(song.length)) · \(song.tracks) track\(song.tracks == 1 ? "" : "s")")
-                        .font(.caption).foregroundStyle(song.problem == nil ? Theme.dim : Theme.red).lineLimit(2)
+                    Text(song.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text(song.problem ?? details(song)).font(.system(size: 12)).foregroundStyle(song.problem == nil ? Theme.secondary : Theme.red)
                 }
-                Spacer(minLength: 0)
+                .lineLimit(1)
+                .padding(.leading, 12).padding(.trailing, 44)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
             }
-            .padding(12)
-            .padding(.trailing, 36)
-            .background(Theme.panel, in: .rect(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.panelEdge.opacity(0.6)))
+            .background(Theme.surface)
+            .clipShape(.rect(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.hairline))
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .trailing) {
+        .overlay(alignment: .bottomTrailing) {
             Menu {
                 Button("Rename", systemImage: "pencil") { newName = song.name; renaming = song }.disabled(song.problem != nil)
                 Button("Duplicate", systemImage: "plus.square.on.square") { library.duplicate(song) }.disabled(song.problem != nil)
                 Button("Delete", systemImage: "trash", role: .destructive) { deleting = song }
             } label: {
-                Image(systemName: "ellipsis").foregroundStyle(Theme.dim).frame(width: 44, height: 60).contentShape(Rectangle())
+                Image(systemName: "ellipsis").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.secondary)
+                    .frame(width: 46, height: 52).contentShape(Rectangle())
             }
             .accessibilityLabel("Options for \(song.name)")
         }
     }
 
+    private func details(_ song: ProjectSummary) -> String {
+        let calendar = Calendar.current
+        let day = calendar.isDateInToday(song.modified) ? "Today"
+            : calendar.isDateInYesterday(song.modified) ? "Yesterday"
+            : song.modified.formatted(.dateTime.day().month(.abbreviated))
+        return "\(clock(song.length)) · \(song.tracks) track\(song.tracks == 1 ? "" : "s") · \(day)"
+    }
+
     private func openSong(_ folder: ProjectFolder) {
-        do { open = try StudioModel(folder: folder, store: library.store, audio: library.audio) } catch { library.problem = error.localizedDescription }
+        do {
+            let model = try StudioModel(folder: folder, store: library.store, audio: library.audio)
+            withAnimation(.easeOut(duration: 0.2)) { open = model }
+        } catch { library.problem = error.localizedDescription }
     }
 }
 
-private struct CassetteIcon: View {
+/// The song's real arrangement in miniature, so songs can be told apart at a glance.
+private struct ArrangementPreview: View {
+    var song: ProjectSummary
+
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 5).fill(Color(white: 0.32))
-            RoundedRectangle(cornerRadius: 3).fill(Theme.amber.opacity(0.85)).padding(.horizontal, 6).padding(.top, 5).padding(.bottom, 11)
-            HStack(spacing: 14) { reel; reel }
+        Canvas { context, size in
+            guard !song.overview.isEmpty else { return }
+            let box = CGRect(origin: .zero, size: size).insetBy(dx: 12, dy: 11)
+            let row = min(box.height / CGFloat(song.overview.count), 18)
+            let top = box.midY - row * CGFloat(song.overview.count) / 2
+            let scale = song.length > 0 ? box.width / CGFloat(song.length) : 0
+            for (i, track) in song.overview.enumerated() {
+                let y = top + CGFloat(i) * row
+                let color = track.isMuted ? Theme.silenced : Theme.track(track.color)
+                context.fill(Path(CGRect(x: box.minX, y: y + row / 2 - 0.5, width: box.width, height: 1)), with: .color(Theme.hairline))
+                for clip in track.clips {
+                    let width = max(CGFloat(clip.count) * scale - 1, 1.5)
+                    context.fill(Path(roundedRect: CGRect(x: box.minX + CGFloat(clip.lowerBound) * scale, y: y + 1, width: width, height: max(row - 2, 1)), cornerRadius: min(2, row / 4)),
+                                 with: .color(color.opacity(0.85)))
+                }
+            }
         }
         .accessibilityHidden(true)
     }
-    private var reel: some View { Circle().fill(.black).frame(width: 13).overlay(Circle().stroke(.white.opacity(0.8), lineWidth: 2).padding(2)) }
 }

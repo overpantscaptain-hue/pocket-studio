@@ -9,7 +9,7 @@ struct PocketStudioApp: App {
             ProjectsView()
                 .environment(library)
                 .preferredColorScheme(.dark)
-                .tint(Theme.amber)
+                .tint(Theme.accent)
         }
     }
 }

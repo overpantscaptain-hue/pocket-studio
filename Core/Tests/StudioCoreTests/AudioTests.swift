@@ -235,6 +235,8 @@ func song(_ clips: [Clip]) -> Project {
             #expect(w.peak(from: 300_000 - width / 2, to: 300_000 + width / 2).low == -0.6)
         }
         #expect(w.peak(from: 10_000, to: 20_000) == .silence)
+        let tone = Waveform(source: AudioSource(samples: sine(440, 400_000, 0.8)))
+        for width in [512.0, 8000, 100_000] { #expect(abs(tone.peak(from: 100_096, to: 100_096 + width).rms - 0.5657) < 0.01) }
         #expect(w.peak(from: 500_000, to: 600_000) == .silence)
     }
 }

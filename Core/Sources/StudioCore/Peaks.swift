@@ -3,7 +3,10 @@ import Foundation
 public struct Peak: Equatable, Sendable {
     public var low: Float
     public var high: Float
+    /// Average loudness, drawn brighter inside the peaks.
+    public var rms: Float
     public static let silence = Peak(low: 0, high: 0)
+    public init(low: Float, high: Float, rms: Float = 0) { self.low = low; self.high = high; self.rms = rms }
 }
 
 /// Waveform overview at several zoom levels, so drawing cost doesn't depend on clip length.
@@ -22,13 +25,15 @@ public struct Waveform: Sendable {
         let perBin = Self.baseBin * source.channels
         let total = Int(source.frameCount) * source.channels
         for b in 0..<bins {
-            var low: Float = 0, high: Float = 0
-            for i in b * perBin..<min((b + 1) * perBin, total) {
+            var low: Float = 0, high: Float = 0, power: Float = 0
+            let samples = b * perBin..<min((b + 1) * perBin, total)
+            for i in samples {
                 let v = source.samples[i]
                 if v < low { low = v }
                 if v > high { high = v }
+                power += v * v
             }
-            base.append(Peak(low: low, high: high))
+            base.append(Peak(low: low, high: high, rms: (power / Float(max(samples.count, 1))).squareRoot()))
         }
         levels = [base]
         while let last = levels.last, last.count > 64 {
@@ -39,7 +44,10 @@ public struct Waveform: Sendable {
     }
 
     private static func merge(_ peaks: ArraySlice<Peak>) -> Peak {
-        peaks.reduce(.silence) { Peak(low: min($0.low, $1.low), high: max($0.high, $1.high)) }
+        var result = Peak.silence, power: Float = 0
+        for p in peaks { result.low = min(result.low, p.low); result.high = max(result.high, p.high); power += p.rms * p.rms }
+        result.rms = (power / Float(max(peaks.count, 1))).squareRoot()
+        return result
     }
 
     /// The loudest low and high between two frames, read from the coarsest level that is still accurate.

@@ -1,80 +1,149 @@
 import StudioCore
 import SwiftUI
 
-enum Theme {
-    static let amber = Color(red: 1, green: 0.66, blue: 0.2)
-    static let red = Color(red: 1, green: 0.27, blue: 0.23)
-    static let green = Color(red: 0.35, green: 0.9, blue: 0.45)
-    static let blue = Color(red: 0.35, green: 0.7, blue: 1)
-    static let panel = LinearGradient(colors: [Color(white: 0.21), Color(white: 0.14)], startPoint: .top, endPoint: .bottom)
-    static let panelEdge = Color(white: 0.3)
-    static let well = Color(white: 0.075)
-    static let lane = Color(white: 0.105)
-    static let dim = Color(white: 0.62)
+extension Color {
+    init(hex: UInt32) {
+        self.init(red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255)
+    }
+}
 
-    private static let trackColors: [Color] = [
-        Color(red: 1, green: 0.62, blue: 0.3), Color(red: 0.4, green: 0.78, blue: 1), Color(red: 0.62, green: 0.88, blue: 0.42),
-        Color(red: 0.95, green: 0.5, blue: 0.7), Color(red: 0.72, green: 0.6, blue: 1), Color(red: 0.98, green: 0.84, blue: 0.36),
-        Color(red: 0.36, green: 0.86, blue: 0.76), Color(red: 1, green: 0.47, blue: 0.4),
-    ]
+/// One set of surfaces, one accent, and state colors that always mean the same thing:
+/// red records, green plays, blue mutes, yellow solos.
+enum Theme {
+    static let background = Color(hex: 0x0D0E10)
+    static let lane = Color(hex: 0x121316)
+    static let laneAlternate = Color(hex: 0x16181B)
+    static let surface = Color(hex: 0x1A1C1F)
+    static let raised = Color(hex: 0x222529)
+    static let control = Color(hex: 0x2D3136)
+    static let well = Color(hex: 0x0A0B0C)
+    static let hairline = Color.white.opacity(0.07)
+
+    static let text = Color(hex: 0xECEDEF)
+    static let secondary = Color(hex: 0x979CA3)
+    static let tertiary = Color(hex: 0x7A8088)
+
+    static let accent = Color(hex: 0xF0A13C)
+    static let red = Color(hex: 0xE5484D)
+    static let green = Color(hex: 0x4CC38A)
+    static let blue = Color(hex: 0x5E9EEA)
+    static let yellow = Color(hex: 0xE6C34A)
+    static let onAccent = Color(hex: 0x17120A)
+
+    // Equal lightness, so no track shouts over another.
+    private static let trackColors = [0xE39761, 0x60B4EC, 0x7BBE7D, 0xE18CB5, 0xB09CEC, 0xC2AA4E, 0x37C2BB, 0xEA8C8D].map { Color(hex: $0) }
+    static let silenced = Color(hex: 0x70757C)
     static func track(_ i: Int) -> Color { trackColors[((i % trackColors.count) + trackColors.count) % trackColors.count] }
 }
 
-/// A chunky hardware-style button with a light in it.
-struct PadButtonStyle: ButtonStyle {
-    var lit: Color?
-    var width: CGFloat = 38
-    var height: CGFloat = 38
+// MARK: Buttons
+
+/// A bare icon in a toolbar. Lights up in the accent color when it's switched on.
+struct ToolbarIconStyle: ButtonStyle {
+    var isOn = false
+    var width: CGFloat = 34
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: min(height * 0.42, 16), weight: .bold))
-            .foregroundStyle(lit ?? Color(white: 0.82))
-            .frame(width: width, height: height)
-            .background {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(LinearGradient(colors: configuration.isPressed ? [Color(white: 0.12), Color(white: 0.17)] : [Color(white: 0.3), Color(white: 0.18)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .overlay(RoundedRectangle(cornerRadius: 6).fill((lit ?? .clear).opacity(0.16)))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.black.opacity(0.6)))
-                    .shadow(color: (lit ?? .black).opacity(0.45), radius: lit == nil ? 1 : 5, y: lit == nil ? 1 : 0)
-            }
-            .opacity(isEnabled ? 1 : 0.35)
+            .labelStyle(.iconOnly)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(isOn ? Theme.accent : Theme.text.opacity(0.82))
+            .frame(width: width, height: 32)
+            .background(Theme.control.opacity(configuration.isPressed ? 1 : 0), in: .rect(cornerRadius: 6))
+            .opacity(isEnabled ? 1 : 0.28)
+            .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
     }
 }
 
-/// A rotary knob: drag up or down to turn it, double-tap to reset it.
+/// A segment of the transport strip.
+struct TransportStyle: ButtonStyle {
+    var tint: Color = Theme.text
+    var fill: Color = .clear
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(.iconOnly)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: 43, height: 32)
+            .background(fill)
+            .background(Theme.control.opacity(configuration.isPressed ? 1 : 0))
+            .opacity(isEnabled ? 1 : 0.3)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+    }
+}
+
+struct FlatButtonStyle: ButtonStyle {
+    var isProminent = false
+    var tint: Color?
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(isProminent ? Theme.onAccent : tint ?? Theme.text)
+            .padding(.horizontal, 14)
+            .frame(minWidth: 40, minHeight: 32)
+            .background(isProminent ? Theme.accent : Theme.control, in: .rect(cornerRadius: 7))
+            .brightness(configuration.isPressed ? -0.08 : 0)
+            .opacity(isEnabled ? 1 : 0.4)
+            .contentShape(Rectangle().inset(by: -6))
+    }
+}
+
+/// The small R, M and S switches on each track.
+struct TrackSwitchStyle: ButtonStyle {
+    var color: Color?
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 10.5, weight: .bold))
+            .foregroundStyle(color == nil ? Theme.secondary : color == Theme.red ? .white : Theme.background)
+            .frame(width: 25, height: 21)
+            .background(color ?? Theme.control, in: .rect(cornerRadius: 4))
+            .brightness(configuration.isPressed ? 0.1 : 0)
+            // Taller than it looks, so it's easy to hit.
+            .frame(height: 30)
+            .contentShape(Rectangle())
+    }
+}
+
+// MARK: Knobs, faders, meters
+
+/// A rotary knob: drag to turn it, double-tap to reset it.
 struct Knob: View {
     var title: String
     var value: Float
     var range: ClosedRange<Float>
     var reset: Float
-    var size: CGFloat = 34
+    var size: CGFloat = 25
     var label: (Float) -> String
     var onChange: (Float) -> Void
     var onEnd: () -> Void = {}
 
     @State private var start: Float?
 
-    private var fraction: Double { Double((value - range.lowerBound) / (range.upperBound - range.lowerBound)) }
-    private var origin: Double { Double((reset - range.lowerBound) / (range.upperBound - range.lowerBound)) }
+    private func fraction(_ v: Float) -> Double { Double((v - range.lowerBound) / (range.upperBound - range.lowerBound)) }
 
     var body: some View {
+        let now = fraction(value), home = fraction(reset)
         ZStack {
-            arc(0, 1).stroke(.black, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-            arc(min(fraction, origin), max(fraction, origin)).stroke(Theme.amber, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-            Circle()
-                .fill(LinearGradient(colors: [Color(white: 0.42), Color(white: 0.16)], startPoint: .top, endPoint: .bottom))
-                .overlay(Circle().strokeBorder(.black.opacity(0.7)))
-                .padding(size * 0.14)
-            Capsule().fill(.white).frame(width: 2.5, height: size * 0.24)
+            arc(0, 1).stroke(Theme.well, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+            if abs(now - home) > 0.001 {
+                arc(min(now, home), max(now, home)).stroke(Theme.accent, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+            }
+            Circle().fill(Color(hex: 0x3B4046)).padding(size * 0.165)
+                .overlay(Circle().inset(by: size * 0.165).stroke(.white.opacity(0.08), lineWidth: 0.5))
+            Capsule().fill(Theme.text).frame(width: 1.8, height: size * 0.19)
                 .offset(y: -size * 0.2)
-                .rotationEffect(.degrees(-135 + 270 * fraction))
+                .rotationEffect(.degrees(-135 + 270 * now))
         }
         .frame(width: size, height: size)
-        .frame(minWidth: 40, minHeight: 44)
+        .frame(width: 34, height: 32)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { onChange(reset); onEnd() }
         .gesture(
@@ -87,12 +156,8 @@ struct Knob: View {
                 }
                 .onEnded { _ in start = nil; onEnd() }
         )
-        .overlay(alignment: .top) {
-            if start != nil {
-                Text(label(value)).font(.caption2.monospacedDigit().bold()).padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(.black, in: .capsule).fixedSize().offset(y: -14)
-            }
-        }
+        .overlay(alignment: .top) { if start != nil { ValueTag(text: label(value)) } }
+        .sensoryFeedback(.selection, trigger: start != nil && value == reset)
         .accessibilityElement()
         .accessibilityLabel(title)
         .accessibilityValue(label(value))
@@ -104,15 +169,14 @@ struct Knob: View {
     }
 
     private func arc(_ from: Double, _ to: Double) -> some Shape {
-        Circle().inset(by: 2).trim(from: 0.75 * from, to: 0.75 * to).rotation(.degrees(135))
+        Circle().inset(by: 1.1).trim(from: 0.75 * from, to: 0.75 * to).rotation(.degrees(135))
     }
 }
 
-/// A horizontal fader with the track's level lit up behind it.
+/// A horizontal fader with a mark at 0 dB. Double-tap to go back to it.
 struct Fader: View {
     var title: String
     var gain: Float
-    var level: StereoLevel
     var onChange: (Float) -> Void
     var onEnd: () -> Void = {}
 
@@ -120,19 +184,19 @@ struct Fader: View {
 
     var body: some View {
         GeometryReader { geo in
-            let cap: CGFloat = 16
+            let cap: CGFloat = 11
             let travel = max(1, geo.size.width - cap)
-            let position = FaderLaw.position(gain)
+            let position = CGFloat(FaderLaw.position(gain)), unity = CGFloat(FaderLaw.position(1))
             ZStack(alignment: .leading) {
-                VStack(spacing: 1) { bar(level.left); bar(level.right) }
-                    .frame(height: 9)
-                    .clipShape(.rect(cornerRadius: 2))
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(LinearGradient(colors: [Color(white: 0.75), Color(white: 0.4)], startPoint: .top, endPoint: .bottom))
-                    .overlay(Rectangle().fill(.black.opacity(0.7)).frame(width: 1.5))
-                    .frame(width: cap, height: 20)
-                    .shadow(radius: 1, y: 1)
-                    .offset(x: CGFloat(position) * travel)
+                Rectangle().fill(Theme.tertiary).frame(width: 1, height: 11).offset(x: unity * travel + cap / 2 - 0.5)
+                Capsule().fill(Theme.well).frame(height: 3)
+                Capsule().fill(Color(hex: 0x6E747C)).frame(width: position * travel + cap / 2, height: 3)
+                RoundedRectangle(cornerRadius: 2.5)
+                    .fill(LinearGradient(colors: [Color(hex: 0xDCDEE1), Color(hex: 0xA6AAB0)], startPoint: .top, endPoint: .bottom))
+                    .overlay(Rectangle().fill(Theme.surface).frame(width: 1.5, height: 12))
+                    .frame(width: cap, height: 18)
+                    .shadow(color: .black.opacity(0.7), radius: 1.5, y: 1)
+                    .offset(x: position * travel)
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -140,20 +204,18 @@ struct Fader: View {
             .gesture(
                 DragGesture(minimumDistance: 2)
                     .onChanged { drag in
-                        let from = start ?? position
+                        let from = start ?? Float(position)
                         start = from
-                        onChange(FaderLaw.gain(from + Float(drag.translation.width / travel)))
+                        let new = FaderLaw.gain(from + Float(drag.translation.width / travel))
+                        // A small notch makes 0 dB easy to find.
+                        onChange(abs(new - 1) < 0.03 ? 1 : new)
                     }
                     .onEnded { _ in start = nil; onEnd() }
             )
-            .overlay(alignment: .top) {
-                if start != nil {
-                    Text("\(FaderLaw.label(gain)) dB").font(.caption2.monospacedDigit().bold()).padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.black, in: .capsule).fixedSize().offset(y: -14)
-                }
-            }
+            .overlay(alignment: .top) { if start != nil { ValueTag(text: "\(FaderLaw.label(gain)) dB") } }
         }
-        .frame(height: 30)
+        .frame(height: 32)
+        .sensoryFeedback(.selection, trigger: start != nil && gain == 1)
         .accessibilityElement()
         .accessibilityLabel(title)
         .accessibilityValue("\(FaderLaw.label(gain)) decibels")
@@ -162,42 +224,128 @@ struct Fader: View {
             onEnd()
         }
     }
-
-    private func bar(_ value: Float) -> some View { LevelBar(level: value) }
 }
 
-struct LevelBar: View {
-    var level: Float
+/// The readout that appears above a control while you move it.
+private struct ValueTag: View {
+    var text: String
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(Theme.background, in: .rect(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.hairline))
+            .fixedSize()
+            .offset(y: -17)
+    }
+}
+
+/// A two-channel level meter covering -54 to 0 dB.
+struct Meter: View {
+    var level: StereoLevel
 
     var body: some View {
-        GeometryReader { geo in
-            let db = level > 0.001 ? 20 * log10(level) : -60
-            let shown = CGFloat(min(max((db + 60) / 60, 0), 1))
-            ZStack(alignment: .leading) {
-                Theme.well
-                LinearGradient(stops: [.init(color: Theme.green, location: 0), .init(color: Theme.green, location: 0.75),
-                                       .init(color: Theme.amber, location: 0.88), .init(color: Theme.red, location: 1)],
-                               startPoint: .leading, endPoint: .trailing)
-                    .mask(alignment: .leading) { Rectangle().frame(width: geo.size.width * shown) }
+        Canvas { context, size in
+            let gap: CGFloat = 1, width = (size.width - gap) / 2
+            let colors = Gradient(stops: [
+                .init(color: Theme.green.opacity(0.85), location: 0), .init(color: Theme.green, location: 0.66),
+                .init(color: Theme.yellow, location: 0.86), .init(color: Theme.red, location: 0.98),
+            ])
+            for (i, value) in [level.left, level.right].enumerated() {
+                let x = CGFloat(i) * (width + gap)
+                context.fill(Path(CGRect(x: x, y: 0, width: width, height: size.height)), with: .color(Theme.well))
+                let db = value > 0.001 ? 20 * log10(value) : -60
+                let height = size.height * CGFloat(min(max((db + 54) / 54, 0), 1))
+                context.fill(Path(CGRect(x: x, y: size.height - height, width: width, height: height)),
+                             with: .linearGradient(colors, startPoint: CGPoint(x: 0, y: size.height), endPoint: .zero))
             }
         }
+        .clipShape(.rect(cornerRadius: 1))
         .accessibilityHidden(true)
     }
 }
 
-struct LCD<Content: View>: View {
-    @ViewBuilder var content: Content
+// MARK: Panel parts
+
+struct CompactToggle: View {
+    var title: String
+    @Binding var isOn: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
     var body: some View {
-        content
-            .foregroundStyle(Theme.amber)
-            .padding(.horizontal, 10)
-            .frame(height: 38)
-            .background(Color(red: 0.09, green: 0.065, blue: 0.03), in: .rect(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.black, lineWidth: 1.5))
+        Button { isOn.toggle() } label: {
+            HStack {
+                Text(title)
+                Spacer(minLength: 12)
+                Capsule().fill(isOn ? Theme.accent : Theme.control)
+                    .frame(width: 36, height: 21)
+                    .overlay(alignment: isOn ? .trailing : .leading) {
+                        Circle().fill(isOn ? Theme.onAccent : Theme.secondary).padding(3)
+                    }
+                    .animation(.snappy(duration: 0.18), value: isOn)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.4)
+        .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
+    }
+}
+
+struct Segments<Value: Hashable>: View {
+    var options: [(label: String, value: Value)]
+    @Binding var selection: Value
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options.indices, id: \.self) { i in
+                let option = options[i]
+                let isOn = option.value == selection
+                Button(option.label) { selection = option.value }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isOn ? Theme.text : Theme.secondary)
+                    .padding(.horizontal, 10).frame(height: 24)
+                    .background(isOn ? Theme.control : .clear, in: .rect(cornerRadius: 5))
+                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isOn ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(Theme.well, in: .rect(cornerRadius: 7))
+    }
+}
+
+/// One line in a side panel.
+struct PanelRow<Content: View>: View {
+    var title: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        HStack { Text(title); Spacer(minLength: 12); content }.panelRow()
     }
 }
 
 extension View {
+    func panelRow() -> some View {
+        frame(maxWidth: .infinity, minHeight: 38)
+            .font(.system(size: 13))
+            .foregroundStyle(Theme.text)
+            .overlay(alignment: .top) { Rectangle().fill(Theme.hairline).frame(height: 1) }
+    }
+
+    func panelHeading() -> some View {
+        font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 16).padding(.bottom, 7)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    func panelNote() -> some View {
+        font(.system(size: 11)).foregroundStyle(Theme.secondary).lineSpacing(2)
+            .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(.vertical, 6)
+    }
+
     func problemAlert(_ problem: Binding<String?>) -> some View {
         alert("Something went wrong", isPresented: Binding(get: { problem.wrappedValue != nil }, set: { if !$0 { problem.wrappedValue = nil } })) {
             Button("OK") {}
@@ -205,7 +353,9 @@ extension View {
     }
 }
 
-func clock(_ frame: Int64) -> String {
-    let total = max(0, Int(seconds(frames: frame)))
-    return String(format: "%d:%02d", total / 60, total % 60)
+func clock(_ frame: Int64, tenths: Bool = false) -> String {
+    let total = max(0, seconds(frames: frame))
+    let whole = Int(total)
+    let base = String(format: "%d:%02d", whole / 60, whole % 60)
+    return tenths ? base + String(format: ".%d", Int((total - Double(whole)) * 10)) : base
 }

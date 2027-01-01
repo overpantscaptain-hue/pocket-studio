@@ -45,15 +45,20 @@ final class WalkthroughTests: XCTestCase {
         tap("Loop"); tap("Play"); sleep(3); snap("03 playing")
         XCTAssertFalse(app.alerts.firstMatch.exists, "Playing showed an error")
         tap("Stop")
-        tap("Loop"); sleep(1); snap("04 stopped")
-        tap("Tempo and time signature"); sleep(1); snap("05 tempo"); tap("Done")
-        tap("Headphones and mic"); sleep(1); snap("06 headphones"); tap("Done")
-        tap("Tuner"); allowMicIfAsked(); sleep(1); snap("07 tuner"); tap("Done")
+        tap("Loop"); tap("Record to Vocal")
+        // Somewhere inside the first acoustic clip.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.24)).tap()
+        XCTAssertTrue(app.buttons["Quick double"].waitForExistence(timeout: 5), "Tapping a clip should select it")
+        snap("04 clip")
+        tap("Deselect clip")
+        tap("Tempo and time signature"); sleep(1); snap("05 tempo"); tap("Close panel")
+        tap("Headphones and mic"); sleep(1); snap("06 headphones"); tap("Close panel")
+        tap("Tuner"); allowMicIfAsked(); sleep(1); snap("07 tuner"); tap("Close panel")
     }
 
     func testExport() {
         openDemo()
-        tap("Add and export")
+        tap("More")
         tap("Export song")
         XCTAssertTrue(app.buttons["Save or share"].waitForExistence(timeout: 60))
         snap("08 export")

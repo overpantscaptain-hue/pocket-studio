@@ -1,8 +1,8 @@
 name: Build
 on:
-  push: { branches: [main] }
+  push: { branches: [main, ui-overhaul] }
   workflow_dispatch:
-concurrency: { group: build, cancel-in-progress: true }
+concurrency: { group: "build-${{ github.ref }}", cancel-in-progress: true }
 permissions: { contents: read }
 
 jobs:
@@ -71,6 +71,7 @@ jobs:
   release:
     # Only a version that passed everything is offered for download.
     needs: [core, app, walkthrough]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions: { contents: write }
     env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }

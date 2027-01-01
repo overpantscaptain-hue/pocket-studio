@@ -38,6 +38,7 @@ final class MicRecorder: Sendable {
         var pendingPeaks: [Peak] = []
         var bin = Peak.silence
         var binCount = 0
+        var binPower: Float = 0
         var level: Float = 0
         var recent: [Float] = []
         var sampleRate = studioSampleRate
@@ -51,7 +52,7 @@ final class MicRecorder: Sendable {
             s.writer = writer
             s.channels = channels
             s.firstHost = nil; s.failure = nil
-            s.pendingPeaks = []; s.bin = .silence; s.binCount = 0
+            s.pendingPeaks = []; s.bin = .silence; s.binCount = 0; s.binPower = 0
         }
     }
 
@@ -109,8 +110,13 @@ final class MicRecorder: Sendable {
             // Drawn at the file's own rate, scaled to the timeline by whoever shows it.
             for i in 0..<n {
                 s.bin.low = min(s.bin.low, a[i]); s.bin.high = max(s.bin.high, a[i])
+                s.binPower += a[i] * a[i]
                 s.binCount += 1
-                if s.binCount == Waveform.baseBin { s.pendingPeaks.append(s.bin); s.bin = .silence; s.binCount = 0 }
+                if s.binCount == Waveform.baseBin {
+                    s.bin.rms = (s.binPower / Float(Waveform.baseBin)).squareRoot()
+                    s.pendingPeaks.append(s.bin)
+                    s.bin = .silence; s.binCount = 0; s.binPower = 0
+                }
             }
         }
     }

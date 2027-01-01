@@ -64,6 +64,7 @@ func temporaryFolder() throws -> URL {
         let copy = try store.duplicate(folder)
         #expect(FileManager.default.fileExists(atPath: copy.audioURL("c.wav").path))
         #expect(store.list().count == 3)
+        #expect(store.list().first?.overview.first?.clips == [5..<14])
         try store.delete(copy)
         #expect(store.list().count == 2)
         #expect(try store.load(folder).name == "New name")

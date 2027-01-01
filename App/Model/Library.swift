@@ -42,28 +42,51 @@ final class Library {
 #if DEBUG
 /// A made-up song used to check the screens automatically on the build server.
 enum DemoSong {
+    private struct Part {
+        var name: String, pitch: Double, notesPerSecond: Double, decay: Double, grit: Double, pan: Float, volume: Float
+        /// Start and length in seconds.
+        var clips: [(Double, Double)]
+    }
+
     static func install(in store: ProjectStore) {
         for song in store.list() where song.name.hasPrefix("Demo") { try? store.delete(song.folder) }
         var project = Project(name: "Demo song", tempo: TempoMap(bpm: 92))
         project.tempo.setSignature(TimeSignature(7, 8), atBar: 4)
         guard let folder = try? store.create(project) else { return }
-        let parts: [(String, Double, Double, Float)] = [("Acoustic guitar", 110, 2, -0.7), ("Vocals", 220, 3.1, 0), ("Tape loop", 55, 0.9, 0.5)]
+        let parts = [
+            Part(name: "Acoustic L", pitch: 110, notesPerSecond: 3.07, decay: 3, grit: 0.25, pan: -0.7, volume: 0.9, clips: [(0, 20.9), (23.5, 14)]),
+            Part(name: "Acoustic R", pitch: 111, notesPerSecond: 3.07, decay: 3.4, grit: 0.25, pan: 0.7, volume: 0.9, clips: [(0, 20.9)]),
+            Part(name: "Vocal", pitch: 220, notesPerSecond: 0.9, decay: 1.6, grit: 0.12, pan: 0, volume: 1, clips: [(5.2, 7.4), (14.1, 11)]),
+            Part(name: "Vocal double", pitch: 221, notesPerSecond: 0.9, decay: 1.7, grit: 0.12, pan: 0.35, volume: 0.6, clips: [(5.2, 7.4)]),
+            Part(name: "Fuzz bass", pitch: 55, notesPerSecond: 1.53, decay: 0.5, grit: 0.5, pan: 0, volume: 0.8, clips: [(10.4, 20)]),
+            Part(name: "Tape loop", pitch: 82, notesPerSecond: 6.1, decay: 6, grit: 0.7, pan: -0.3, volume: 0.5, clips: [(2.6, 5.2), (13, 9)]),
+        ]
         for (i, part) in parts.enumerated() {
-            let count = Int(studioSampleRate) * (10 + i * 3)
-            let wave = (0..<count).map { n -> Float in
-                let t = Double(n) / studioSampleRate
-                return Float(sin(2 * .pi * part.1 * t) * exp(-(t * part.2).truncatingRemainder(dividingBy: 1) * 4) * 0.5)
+            guard let id = project.addTrack(name: part.name), let t = project.trackIndex(id) else { continue }
+            project.tracks[t].pan = part.pan; project.tracks[t].volume = part.volume
+            project.tracks[t].isMuted = part.name == "Tape loop"
+            for (start, length) in part.clips {
+                let file = folder.newAudioName(part.name)
+                guard let writer = try? WavWriter(url: folder.audioURL(file), channels: 1) else { continue }
+                try? writer.write(wave(part, seconds: length, seed: UInt64(i * 31 + Int(start) + 7)))
+                try? writer.close()
+                project.tracks[t].clips.append(Clip(name: part.name, file: file, start: frames(seconds: start), length: writer.frameCount))
             }
-            let file = folder.newAudioName(part.0)
-            guard let writer = try? WavWriter(url: folder.audioURL(file), channels: 1) else { continue }
-            try? writer.write(wave)
-            try? writer.close()
-            let clip = Clip(name: part.0, file: file, start: Int64(i) * 96_000, length: Int64(count))
-            project.addTrack(name: part.0)
-            project.tracks[i].clips = [clip]
-            project.tracks[i].pan = part.3
         }
         try? store.save(project, in: folder)
+    }
+
+    private static func wave(_ part: Part, seconds: Double, seed: UInt64) -> [Float] {
+        var state = seed
+        func random() -> Double { state = state &* 6364136223846793005 &+ 1442695040888963407; return Double(state >> 40) / Double(1 << 24) }
+        let note = Int(studioSampleRate / part.notesPerSecond)
+        var loudness = 0.0
+        return (0..<Int(seconds * studioSampleRate)).map { n in
+            if n % note == 0 { loudness = 0.35 + random() * 0.55 }
+            let t = Double(n) / studioSampleRate, since = Double(n % note) / studioSampleRate
+            let tone = sin(2 * .pi * part.pitch * t) * 0.6 + sin(2 * .pi * part.pitch * 3.01 * t) * 0.25
+            return Float((tone * (1 - part.grit) + (random() * 2 - 1) * part.grit) * loudness * exp(-since * part.decay) * min(1, since * 200))
+        }
     }
 }
 #endif

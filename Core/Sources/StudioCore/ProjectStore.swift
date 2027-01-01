@@ -23,12 +23,20 @@ public struct ProjectFolder: Hashable, Identifiable, Sendable {
     }
 }
 
+/// Just enough of a track to draw a miniature of the song.
+public struct TrackOverview: Hashable, Sendable {
+    public var color: Int
+    public var isMuted: Bool
+    public var clips: [Range<Int64>]
+}
+
 public struct ProjectSummary: Identifiable, Hashable, Sendable {
     public var folder: ProjectFolder
     public var name: String
     public var modified: Date
     public var tracks: Int
     public var length: Int64
+    public var overview: [TrackOverview] = []
     public var problem: String?
     public var id: String { folder.id }
 }
@@ -102,7 +110,8 @@ public struct ProjectStore: Sendable {
             guard exists else { return nil }
             do {
                 let p = try load(folder)
-                return ProjectSummary(folder: folder, name: p.name, modified: p.modified, tracks: p.tracks.count, length: p.end)
+                return ProjectSummary(folder: folder, name: p.name, modified: p.modified, tracks: p.tracks.count, length: p.end,
+                                      overview: p.tracks.map { TrackOverview(color: $0.color, isMuted: !p.isAudible($0), clips: $0.clips.map { $0.start..<$0.end }) })
             } catch {
                 return ProjectSummary(folder: folder, name: url.lastPathComponent, modified: .distantPast, tracks: 0, length: 0,
                                       problem: error.localizedDescription)

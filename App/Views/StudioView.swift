@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct StudioView: View {
-    enum Panel: String, Identifiable { case tempo, tuner, sound, export; var id: String { rawValue } }
+    enum Panel { case tempo, tuner, sound, export }
 
     @Bindable var model: StudioModel
     var onClose: () async -> Void
@@ -12,33 +12,37 @@ struct StudioView: View {
     @State private var isImporting = false
     @State private var isClosing = false
 
+    private var showsDock: Bool { model.selectedClip != nil && model.transport != .recording }
+
     var body: some View {
         VStack(spacing: 0) {
-            TransportBar(model: model, panel: $panel, isImporting: $isImporting) {
+            TransportBar(model: model, panel: panel, onPanel: toggle, onImport: { isImporting = true }) {
                 guard !isClosing else { return }
                 isClosing = true
+                panel = nil
                 Task { await onClose() }
             }
-            SongTimeline(model: model).ignoresSafeArea(.container, edges: [.trailing, .bottom])
+            ZStack(alignment: .trailing) {
+                VStack(spacing: 0) {
+                    SongTimeline(model: model) { isImporting = true }
+                        .ignoresSafeArea(.container, edges: [.trailing, .bottom])
+                    if showsDock { ClipDock(model: model).transition(.move(edge: .bottom)) }
+                }
+                if let panel { sidePanel(panel).transition(.move(edge: .trailing)) }
+            }
         }
-        .background(Theme.lane.ignoresSafeArea())
-        .overlay(alignment: .bottom) {
-            if model.selectedClip != nil, model.transport != .recording { ClipBar(model: model).padding(.bottom, 6) }
-        }
+        .animation(.snappy(duration: 0.22), value: showsDock)
+        .animation(.snappy(duration: 0.24), value: panel)
+        .background(Theme.lane, ignoresSafeAreaEdges: .all)
         .overlay {
             if let busy = model.busy {
-                ProgressView(busy).padding(24).background(.regularMaterial, in: .rect(cornerRadius: 12))
+                HStack(spacing: 10) { ProgressView(); Text(busy).font(.system(size: 13, weight: .medium)) }
+                    .foregroundStyle(Theme.text).padding(.horizontal, 18).padding(.vertical, 14)
+                    .background(Theme.raised, in: .rect(cornerRadius: 9)).shadow(color: .black.opacity(0.5), radius: 20)
             }
         }
         .onAppear { model.appear() }
-        .sheet(item: $panel) { panel in
-            switch panel {
-            case .tempo: TempoPanel(model: model)
-            case .tuner: TunerPanel(audio: model.audio)
-            case .sound: SoundPanel(model: model)
-            case .export: ExportPanel(model: model)
-            }
-        }
+        .onChange(of: model.transport) { if model.transport == .recording { panel = nil } }
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.audio]) { result in
             switch result {
             case .success(let url): Task { await model.importAudio(url) }
@@ -48,101 +52,172 @@ struct StudioView: View {
         .problemAlert($model.problem)
         .persistentSystemOverlays(.hidden)
     }
+
+    private func toggle(_ new: Panel) {
+        if new == .tuner { model.stop() }
+        panel = panel == new ? nil : new
+    }
+
+    @ViewBuilder private func sidePanel(_ panel: Panel) -> some View {
+        let close = { self.panel = nil }
+        switch panel {
+        case .tempo: TempoPanel(model: model, onClose: close)
+        case .tuner: TunerPanel(audio: model.audio, onClose: close)
+        case .sound: SoundPanel(model: model, onClose: close)
+        case .export: ExportPanel(model: model, onClose: close)
+        }
+    }
 }
 
 private struct TransportBar: View {
     var model: StudioModel
-    @Binding var panel: StudioView.Panel?
-    @Binding var isImporting: Bool
+    var panel: StudioView.Panel?
+    var onPanel: (StudioView.Panel) -> Void
+    var onImport: () -> Void
     var onClose: () -> Void
 
     private var isRecording: Bool { model.transport == .recording }
+    private var isStopped: Bool { model.transport == .stopped }
 
     var body: some View {
-        HStack(spacing: 6) {
-            Button("Songs", systemImage: "chevron.left", action: onClose).buttonStyle(PadButtonStyle(width: 32))
-            Button("Undo", systemImage: "arrow.uturn.backward", action: model.undo).buttonStyle(PadButtonStyle(width: 34)).disabled(!model.canUndo || isRecording)
-            Button("Redo", systemImage: "arrow.uturn.forward", action: model.redo).buttonStyle(PadButtonStyle(width: 34)).disabled(!model.canRedo || isRecording)
-            Spacer(minLength: 4)
-            Button("Back to start", systemImage: "backward.end.fill", action: model.returnToStart).buttonStyle(PadButtonStyle()).disabled(isRecording)
-            Button(model.transport == .stopped ? "Play" : "Stop", systemImage: model.transport == .stopped ? "play.fill" : "stop.fill", action: model.togglePlay)
-                .buttonStyle(PadButtonStyle(lit: model.transport == .playing ? Theme.green : nil, width: 50))
-            Button(isRecording ? "Stop recording" : "Record", systemImage: "circle.fill", action: model.toggleRecord)
-                .buttonStyle(PadButtonStyle(lit: isRecording ? Theme.red : Theme.red.opacity(0.7), width: 50))
-            PositionDisplay(model: model) { panel = .tempo }
-            Button("Loop", systemImage: "repeat", action: model.toggleLoop)
-                .buttonStyle(PadButtonStyle(lit: model.project.loop?.isOn == true ? Theme.amber : nil)).disabled(isRecording)
-            Button("Metronome", systemImage: "metronome.fill", action: model.toggleMetronome)
-                .buttonStyle(PadButtonStyle(lit: model.project.metronome ? Theme.blue : nil))
-            Spacer(minLength: 4)
-            Button("Headphones and mic", systemImage: model.audio.output == .speaker ? "speaker.wave.2.fill" : "headphones") { panel = .sound }
-                .buttonStyle(PadButtonStyle(lit: model.audio.isMonitoring ? Theme.green : nil)).disabled(isRecording)
-            Button("Tuner", systemImage: "tuningfork") { model.stop(); panel = .tuner }.buttonStyle(PadButtonStyle()).disabled(isRecording)
-            Menu {
-                Button("Import audio", systemImage: "square.and.arrow.down") { isImporting = true }
-                Button("Add track", systemImage: "plus", action: model.addTrack)
-                Button("Export song", systemImage: "square.and.arrow.up") { panel = .export }
-            } label: { Image(systemName: "plus") }
-                .buttonStyle(PadButtonStyle(lit: Theme.amber)).disabled(isRecording)
-                .accessibilityLabel("Add and export")
+        HStack(spacing: 8) {
+            HStack(spacing: 0) {
+                Button("Songs", systemImage: "chevron.left", action: onClose).buttonStyle(ToolbarIconStyle(width: 30))
+                Text(model.project.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                    .lineLimit(1).truncationMode(.tail).padding(.leading, 2)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                Button("Undo", systemImage: "arrow.uturn.backward", action: model.undo).buttonStyle(ToolbarIconStyle()).disabled(!model.canUndo || isRecording)
+                Button("Redo", systemImage: "arrow.uturn.forward", action: model.redo).buttonStyle(ToolbarIconStyle()).disabled(!model.canRedo || isRecording)
+            }
+            transport
+            PositionDisplay(model: model, isOpen: panel == .tempo) { onPanel(.tempo) }
+            HStack(spacing: 0) {
+                Button("Metronome", systemImage: "metronome", action: model.toggleMetronome).buttonStyle(ToolbarIconStyle(isOn: model.project.metronome))
+                Button("Headphones and mic", systemImage: model.audio.output == .speaker ? "speaker.wave.2" : "headphones") { onPanel(.sound) }
+                    .buttonStyle(ToolbarIconStyle(isOn: panel == .sound || model.audio.isMonitoring)).disabled(isRecording)
+                Button("Tuner", systemImage: "tuningfork") { onPanel(.tuner) }.buttonStyle(ToolbarIconStyle(isOn: panel == .tuner)).disabled(isRecording)
+                Menu {
+                    Button("Import audio", systemImage: "square.and.arrow.down", action: onImport)
+                    Button("Export song", systemImage: "square.and.arrow.up") { onPanel(.export) }
+                } label: { Image(systemName: "ellipsis") }
+                    .buttonStyle(ToolbarIconStyle(isOn: panel == .export)).disabled(isRecording)
+                    .accessibilityLabel("More")
+            }
         }
-        .labelStyle(.iconOnly)
-        .padding(.horizontal, 8)
-        .frame(height: 50)
-        .background(Theme.panel.shadow(.drop(radius: 2, y: 1)))
+        .padding(.horizontal, 6)
+        .frame(height: 46)
+        .background(Theme.surface, ignoresSafeAreaEdges: [.top, .horizontal])
+        .overlay(alignment: .bottom) { Rectangle().fill(.black).frame(height: 1).ignoresSafeArea(edges: .horizontal) }
         .zIndex(1)
+    }
+
+    private var transport: some View {
+        HStack(spacing: 1) {
+            Button("Back to start", systemImage: "backward.end.fill", action: model.returnToStart)
+                .buttonStyle(TransportStyle(tint: Theme.text.opacity(0.82))).disabled(isRecording)
+            Button(isStopped ? "Play" : "Stop", systemImage: isStopped ? "play.fill" : "stop.fill", action: model.togglePlay)
+                .buttonStyle(TransportStyle(fill: model.transport == .playing ? Color(hex: 0x2F6B50) : .clear))
+            Button(isRecording ? "Stop recording" : "Record", systemImage: "circle.fill", action: model.toggleRecord)
+                .buttonStyle(TransportStyle(tint: isRecording ? .white : Theme.red, fill: isRecording ? Theme.red : .clear))
+            Button("Loop", systemImage: "repeat", action: model.toggleLoop)
+                .buttonStyle(TransportStyle(tint: model.project.loop?.isOn == true ? Theme.accent : Theme.text.opacity(0.82))).disabled(isRecording)
+        }
+        .background {
+            // Hairline gaps between segments come from the darker layer showing through.
+            HStack(spacing: 1) { ForEach(0..<4) { _ in Theme.raised } }
+                .background(.black.opacity(0.5)).frame(height: 32).clipShape(.rect(cornerRadius: 7))
+        }
+        .mask { RoundedRectangle(cornerRadius: 7).frame(height: 32) }
     }
 }
 
 private struct PositionDisplay: View {
     var model: StudioModel
+    var isOpen: Bool
     var onTap: () -> Void
 
     var body: some View {
         let tempo = model.project.tempo
         let at = tempo.barBeat(at: model.playhead)
+        let isRecording = model.transport == .recording
         Button(action: onTap) {
-            LCD {
-                HStack(spacing: 10) {
-                    VStack(spacing: -1) {
-                        Text(model.isCountingIn ? "READY" : "\(at.bar + 1).\(at.beat + 1)").font(.system(size: 17, weight: .bold, design: .monospaced))
-                        Text(clock(model.playhead)).font(.system(size: 10, weight: .medium, design: .monospaced)).opacity(0.75)
-                    }
-                    .frame(width: 62)
-                    VStack(spacing: -1) {
-                        Text(tempo.bpm.formatted(.number.precision(.fractionLength(0...1)))).font(.system(size: 14, weight: .bold, design: .monospaced))
-                        Text(tempo.signature(atBar: at.bar).label).font(.system(size: 10, weight: .medium, design: .monospaced)).opacity(0.75)
-                    }
-                    .frame(width: 40)
-                    VStack(spacing: 2) { LevelBar(level: model.masterLevel.left); LevelBar(level: model.masterLevel.right) }
-                        .frame(width: 44, height: 12)
-                }
+            HStack(spacing: 0) {
+                cell(model.isCountingIn ? "Ready" : "\(at.bar + 1).\(at.beat + 1)", "BAR", width: 56, color: isRecording ? Theme.red : Theme.text)
+                divider
+                cell(clock(model.playhead, tenths: true), "TIME", width: 62, color: isRecording ? Theme.red : Theme.text)
+                divider
+                cell(tempo.bpm.formatted(.number.precision(.fractionLength(0...1))), "BPM", width: 42)
+                divider
+                cell(tempo.signature(atBar: at.bar).label, "SIG", width: 42)
+                Meter(level: model.masterLevel).frame(width: 7, height: 24).padding(.trailing, 6)
             }
+            .frame(height: 32)
+            .background(Theme.well, in: .rect(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(isOpen ? Theme.accent.opacity(0.7) : Theme.hairline))
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(model.transport == .recording)
+        .disabled(isRecording)
         .accessibilityLabel("Tempo and time signature")
         .accessibilityValue("Bar \(at.bar + 1), beat \(at.beat + 1), \(Int(tempo.bpm)) BPM, \(tempo.signature(atBar: at.bar).label)")
     }
+
+    private var divider: some View { Rectangle().fill(Theme.hairline).frame(width: 1, height: 20) }
+
+    private func cell(_ value: String, _ label: String, width: CGFloat, color: Color = Theme.text) -> some View {
+        VStack(spacing: 1) {
+            Text(value).font(.system(size: 15, weight: .semibold).monospacedDigit()).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
+            Text(label).font(.system(size: 8, weight: .semibold)).kerning(0.6).foregroundStyle(Theme.tertiary)
+        }
+        .frame(width: width)
+    }
 }
 
-private struct ClipBar: View {
+/// Tools for the selected clip, docked along the bottom.
+private struct ClipDock: View {
     var model: StudioModel
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button { model.quickDouble() } label: { Label("Quick double", systemImage: "square.fill.on.square.fill") }
-                .buttonStyle(PadButtonStyle(lit: Theme.red, width: 148))
-            Divider().frame(height: 26)
-            Button("Move 5 ms earlier", systemImage: "chevron.left") { model.nudge(milliseconds: -5) }.buttonStyle(PadButtonStyle()).labelStyle(.iconOnly)
-            Text("TIMING").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.dim)
-            Button("Move 5 ms later", systemImage: "chevron.right") { model.nudge(milliseconds: 5) }.buttonStyle(PadButtonStyle()).labelStyle(.iconOnly)
-            Divider().frame(height: 26)
-            Button("Delete clip", systemImage: "trash") { model.deleteSelectedClip() }.buttonStyle(PadButtonStyle()).labelStyle(.iconOnly)
+        HStack(spacing: 0) {
+            if let at = model.project.clip(model.selectedClip) {
+                let clip = model.project.tracks[at.track].clips[at.clip]
+                let bar = model.project.tempo.barBeat(at: clip.start)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(clip.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text("Bar \(bar.bar + 1).\(bar.beat + 1) · \(clock(clip.length, tenths: true)) long").font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.secondary)
+                }
+                .lineLimit(1)
+                .frame(width: 190, alignment: .leading)
+            }
+            tool("Quick double", "square.on.square") { model.quickDouble() }
+            tool("Earlier", "arrow.left.to.line", label: "Move 5 ms earlier") { model.nudge(milliseconds: -5) }.buttonRepeatBehavior(.enabled)
+            tool("Later", "arrow.right.to.line", label: "Move 5 ms later") { model.nudge(milliseconds: 5) }.buttonRepeatBehavior(.enabled)
+            Spacer()
+            tool("Delete", "trash", label: "Delete clip") { model.deleteSelectedClip() }
+            tool("Done", "checkmark", label: "Deselect clip") { model.selectedClip = nil }
         }
-        .padding(7)
-        .background(Theme.panel, in: .rect(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.panelEdge))
-        .shadow(radius: 8)
+        .padding(.leading, 12).padding(.trailing, 4)
+        .frame(height: 52)
+        .background(Theme.surface, ignoresSafeAreaEdges: [.horizontal, .bottom])
+        .overlay(alignment: .top) { Rectangle().fill(.black).frame(height: 1).ignoresSafeArea(edges: .horizontal) }
+    }
+
+    private func tool(_ title: String, _ icon: String, label: String? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 15, weight: .medium)).frame(height: 18)
+                Text(title).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.secondary)
+            }
+            .foregroundStyle(Theme.text)
+            .frame(width: 72, height: 50)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(DockStyle())
+        .accessibilityLabel(label ?? title)
+    }
+
+    private struct DockStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.5 : 1) }
     }
 }
