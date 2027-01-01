@@ -1,0 +1,68 @@
+name: Build
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+concurrency: { group: build, cancel-in-progress: true }
+permissions: { contents: read }
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    container: swift:6.2-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test --package-path Core
+
+  app:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install xcodegen && xcodegen generate
+      - name: Build for iPhone
+        run: |
+          set -o pipefail
+          xcodebuild -project PocketStudio.xcodeproj -scheme PocketStudio -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build/dd CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO build | tee build.log | grep -E "error:|warning: .*App/|BUILD" 
+      - name: Package
+        run: |
+          mkdir -p out/Payload
+          cp -R build/dd/Build/Products/Release-iphoneos/PocketStudio.app out/Payload/
+          cd out && zip -qry PocketStudio.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with: { name: PocketStudio, path: out/PocketStudio.ipa }
+
+  walkthrough:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install xcodegen && xcodegen generate
+      - name: Tap through the app in a simulator
+        run: |
+          set -o pipefail
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) if 'iOS-26' in k for x in d[k] if x['name'].startswith('iPhone')][0])")
+          xcrun simctl boot $ID && xcrun simctl bootstatus $ID
+          xcodebuild test -project PocketStudio.xcodeproj -scheme PocketStudio -destination "id=$ID" \
+            -derivedDataPath build/dd -resultBundlePath build/result.xcresult -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO | grep -E "error:|Test Case|TEST|BUILD|crash"
+      - name: Collect screenshots
+        if: always()
+        run: xcrun xcresulttool export attachments --path build/result.xcresult --output-path shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: screenshots, path: shots }
+
+  release:
+    # Only a version that passed everything is offered for download.
+    needs: [core, app, walkthrough]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - run: gh run download ${{ github.run_id }} -n PocketStudio
+      - run: |
+          gh release create "build-${{ github.run_number }}" PocketStudio.ipa --target "${{ github.sha }}" --latest \
+            --title "Pocket Studio, build ${{ github.run_number }}" --notes "Download PocketStudio.ipa and install it with Sideloadly or AltStore."

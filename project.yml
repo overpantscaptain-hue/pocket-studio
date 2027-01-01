@@ -1,0 +1,49 @@
+name: PocketStudio
+options:
+  bundleIdPrefix: com.pocketstudio
+  deploymentTarget: { iOS: "26.0" }
+packages:
+  StudioCore: { path: Core }
+settings:
+  base:
+    SWIFT_VERSION: "5"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  PocketStudio:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: StudioCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pocketstudio.app
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: build/Info.plist
+      properties:
+        CFBundleDisplayName: Pocket Studio
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSMicrophoneUsageDescription: Records your voice and instruments onto tracks, and listens to your guitar in the tuner.
+        UIBackgroundModes: [audio]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+  PocketStudioUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: PocketStudio
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  PocketStudio:
+    build: { targets: { PocketStudio: all, PocketStudioUITests: [test] } }
+    test: { targets: [PocketStudioUITests] }
