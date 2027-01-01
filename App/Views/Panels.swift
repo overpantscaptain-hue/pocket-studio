@@ -20,9 +20,8 @@ private struct SidePanel<Content: View>: View {
         .padding(.leading, 18).padding(.trailing, 12)
         .frame(width: 308)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Theme.surface, ignoresSafeAreaEdges: [.trailing, .bottom])
+        .background { Theme.surface.shadow(color: .black.opacity(0.5), radius: 20).ignoresSafeArea(edges: [.trailing, .bottom]) }
         .overlay(alignment: .leading) { Rectangle().fill(.black).frame(width: 1).ignoresSafeArea(edges: .bottom) }
-        .shadow(color: .black.opacity(0.45), radius: 22)
     }
 }
 
@@ -51,7 +50,7 @@ struct TempoPanel: View {
                     Button("Tap") { if let bpm = tap.tap(at: ProcessInfo.processInfo.systemUptime) { set(bpm) } }.buttonStyle(FlatButtonStyle())
                 }
                 .frame(height: 44)
-                Text("Set this before you record. It moves the grid and metronome, but doesn't stretch audio you already have.").panelNote()
+                Text("Set this first. It won't stretch audio you already have.").panelNote()
 
                 Text("Time signature").panelHeading()
                 ForEach(tempo.changes, id: \.bar) { change in
@@ -144,7 +143,7 @@ struct TunerPanel: View {
                     .padding(.vertical, 8)
                     .overlay(alignment: .top) { Rectangle().fill(Theme.hairline).frame(height: 1) }
                 }
-                Text(reading?.target.name ?? "—").font(.system(size: 64, weight: .semibold)).foregroundStyle(color).frame(height: 78).padding(.top, 6)
+                Text(reading?.target.name ?? "–").font(.system(size: 64, weight: reading == nil ? .ultraLight : .semibold)).foregroundStyle(color).frame(height: 78).padding(.top, 6)
                 scale.frame(height: 40)
                 HStack {
                     Text(message)

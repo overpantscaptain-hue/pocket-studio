@@ -271,7 +271,6 @@ struct Meter: View {
 struct CompactToggle: View {
     var title: String
     @Binding var isOn: Bool
-    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Button { isOn.toggle() } label: {
@@ -288,7 +287,6 @@ struct CompactToggle: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : 0.4)
         .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
     }
 }

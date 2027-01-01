@@ -158,7 +158,8 @@ private struct PositionDisplay: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(isRecording)
+        // Not .disabled: that would dim the numbers just when they matter most.
+        .allowsHitTesting(!isRecording)
         .accessibilityLabel("Tempo and time signature")
         .accessibilityValue("Bar \(at.bar + 1), beat \(at.beat + 1), \(Int(tempo.bpm)) BPM, \(tempo.signature(atBar: at.bar).label)")
     }
@@ -210,7 +211,7 @@ private struct ClipDock: View {
                 Text(title).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.secondary)
             }
             .foregroundStyle(Theme.text)
-            .frame(width: 72, height: 50)
+            .frame(width: 78, height: 50)
             .contentShape(Rectangle())
         }
         .buttonStyle(DockStyle())

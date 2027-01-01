@@ -3,7 +3,10 @@ import SwiftUI
 
 private let headerWidth: CGFloat = 200
 private let laneHeight: CGFloat = 63
+private let newTrackHeight: CGFloat = 44
 private let rulerHeight: CGFloat = 25
+/// Room before bar 1, so the playhead isn't cut off there.
+private let leadIn: CGFloat = 8
 
 /// The song laid out left to right. Only what's on screen is drawn, so length doesn't slow it down.
 struct SongTimeline: View {
@@ -15,6 +18,7 @@ struct SongTimeline: View {
     @State private var pointsPerSecond: CGFloat = 48
     @State private var zoomStart: (scale: CGFloat, time: CGFloat, x: CGFloat)?
     @State private var width: CGFloat = 600
+    @State private var viewHeight: CGFloat = 300
     /// Rows outside this range aren't drawn.
     @State private var visibleRows = 0..<8
 
@@ -22,7 +26,7 @@ struct SongTimeline: View {
 
     private var contentWidth: CGFloat {
         let end = max(model.project.end, model.reach) + frames(seconds: 60)
-        return CGFloat(seconds(frames: end)) * pointsPerSecond
+        return leadIn + CGFloat(seconds(frames: end)) * pointsPerSecond
     }
 
     var body: some View {
@@ -52,12 +56,22 @@ struct SongTimeline: View {
                 HStack(alignment: .top, spacing: 0) {
                     VStack(spacing: 0) {
                         ForEach(model.project.tracks) { track in TrackHeader(model: model, track: track) }
+                        if model.project.canAddTrack {
+                            Button(action: model.addTrack) {
+                                Label("New track", systemImage: "plus").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
+                                    .padding(.leading, 12).frame(maxWidth: .infinity, minHeight: newTrackHeight, alignment: .leading).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).disabled(model.transport == .recording)
+                        }
+                        Spacer(minLength: 0)
                     }
                     .frame(width: headerWidth)
+                    .frame(minHeight: lanesHeight, alignment: .top)
+                    .background(Theme.surface, ignoresSafeAreaEdges: .leading)
                     lanes
                 }
-                .padding(.bottom, 30)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewHeight = $0 }
             .scrollBounceBehavior(.basedOnSize)
             .onScrollGeometryChange(for: Range<Int>.self) { geometry in
                 let first = max(0, Int(geometry.contentOffset.y / laneHeight))
@@ -67,8 +81,11 @@ struct SongTimeline: View {
         .background(PlayheadWatcher(model: model, onMove: follow))
     }
 
+    /// The grid always fills the screen, even with one track.
+    private var lanesHeight: CGFloat { max(CGFloat(model.project.tracks.count) * laneHeight + newTrackHeight, viewHeight) }
+
     private var lanes: some View {
-        let height = CGFloat(max(model.project.tracks.count, 1)) * laneHeight
+        let height = lanesHeight
         return ZStack(alignment: .topLeading) {
             LaneCanvas(model: model, scale: scale, rows: visibleRows).frame(height: height)
             ScrollView(.horizontal) {
@@ -94,11 +111,11 @@ struct SongTimeline: View {
     private var zoom: some Gesture {
         MagnifyGesture()
             .onChanged { value in
-                let from = zoomStart ?? (pointsPerSecond, (scrollX + value.startLocation.x) / pointsPerSecond, value.startLocation.x)
+                let from = zoomStart ?? (pointsPerSecond, (scrollX + value.startLocation.x - leadIn) / pointsPerSecond, value.startLocation.x)
                 zoomStart = from
                 pointsPerSecond = min(max(from.scale * value.magnification, 4), 600)
                 // Keep the spot under your fingers in place.
-                scroll.scrollTo(x: max(0, from.time * pointsPerSecond - from.x))
+                scroll.scrollTo(x: max(0, from.time * pointsPerSecond + leadIn - from.x))
             }
             .onEnded { _ in zoomStart = nil }
     }
@@ -111,9 +128,10 @@ struct SongTimeline: View {
 
     private func tap(at point: CGPoint) {
         let row = Int(point.y / laneHeight)
-        guard model.project.tracks.indices.contains(row), model.transport != .recording else { return }
+        guard model.transport != .recording else { return }
+        guard model.project.tracks.indices.contains(row) else { model.selectedClip = nil; return }
         let track = model.project.tracks[row]
-        let frame = frames(seconds: Double(point.x / pointsPerSecond))
+        let frame = frames(seconds: Double(max(0, point.x - leadIn) / pointsPerSecond))
         model.selectedTrack = track.id
         // Short clips still get a finger-sized target.
         let slack = frames(seconds: Double(8 / pointsPerSecond))
@@ -133,8 +151,8 @@ private struct PlayheadWatcher: View {
 struct TimelineScale: Equatable {
     var pointsPerSecond: CGFloat
     var scrollX: CGFloat
-    func x(_ frame: Int64) -> CGFloat { CGFloat(seconds(frames: frame)) * pointsPerSecond - scrollX }
-    func frame(_ x: CGFloat) -> Int64 { frames(seconds: Double((x + scrollX) / pointsPerSecond)) }
+    func x(_ frame: Int64) -> CGFloat { CGFloat(seconds(frames: frame)) * pointsPerSecond - scrollX + leadIn }
+    func frame(_ x: CGFloat) -> Int64 { frames(seconds: Double((x + scrollX - leadIn) / pointsPerSecond)) }
     var framesPerPoint: Double { studioSampleRate / Double(pointsPerSecond) }
 
     /// Beats are only drawn when they're far enough apart to read.
