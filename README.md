@@ -9,8 +9,8 @@ A multitrack recording studio for iPhone, built for lo-fi, shoegaze and experime
 Every push to `main` builds an unsigned `PocketStudio.ipa` and attaches it to a release once all tests pass.
 
 ## Progress
-1. Recording: in progress
-2. Editing
+1. Recording: done
+2. Editing: next
 3. Sound character
 4. Instruments
 5. Experimental
