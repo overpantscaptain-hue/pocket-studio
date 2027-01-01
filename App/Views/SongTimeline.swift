@@ -18,7 +18,7 @@ struct SongTimeline: View {
     private var scale: TimelineScale { TimelineScale(pointsPerSecond: pointsPerSecond, scrollX: scrollX) }
 
     private var contentWidth: CGFloat {
-        let end = max(model.project.end, model.playhead) + frames(seconds: 60)
+        let end = max(model.project.end, model.reach) + frames(seconds: 60)
         return CGFloat(seconds(frames: end)) * pointsPerSecond
     }
 
@@ -50,7 +50,7 @@ struct SongTimeline: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .onChange(of: model.playhead) { follow() }
+        .background(PlayheadWatcher(model: model, onMove: follow))
     }
 
     private var lanes: some View {
@@ -107,6 +107,13 @@ struct SongTimeline: View {
         if hit == nil, model.selectedClip == nil { model.seek(to: model.project.tempo.nearestBeat(to: frame)) }
         model.selectedClip = hit?.id
     }
+}
+
+/// Reads the playhead on the timeline's behalf, so the timeline itself isn't rebuilt 60 times a second.
+private struct PlayheadWatcher: View {
+    var model: StudioModel
+    var onMove: () -> Void
+    var body: some View { Color.clear.onChange(of: model.playhead) { onMove() } }
 }
 
 struct TimelineScale: Equatable {
@@ -309,7 +316,7 @@ private struct TrackHeader: View {
                         Button("Rename", systemImage: "pencil") { name = track.name; isRenaming = true }
                         Button("Delete track", systemImage: "trash", role: .destructive) { isDeleting = true }
                     } label: {
-                        Text(track.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                        Text(track.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.65)
                             .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).contentShape(Rectangle())
                     }
                     .disabled(model.transport == .recording)

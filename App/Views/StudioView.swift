@@ -19,7 +19,7 @@ struct StudioView: View {
                 isClosing = true
                 Task { await onClose() }
             }
-            SongTimeline(model: model)
+            SongTimeline(model: model).ignoresSafeArea(.container, edges: [.trailing, .bottom])
         }
         .background(Theme.lane.ignoresSafeArea())
         .overlay(alignment: .bottom) {

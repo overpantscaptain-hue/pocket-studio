@@ -11,6 +11,8 @@ final class StudioModel {
         var track: UUID
         var start: Int64
         var end: Int64?
+        /// Measured at the start, because unplugging headphones mid-take changes what iOS reports.
+        var latency: Double
         var fileStart: Int64?
         /// Timeline frames for each drawn peak.
         var framesPerPeak = Double(Waveform.baseBin)
@@ -27,6 +29,8 @@ final class StudioModel {
     /// Where the song is as heard, allowing for headphone delay.
     private(set) var playhead: Int64 = 0
     private(set) var isCountingIn = false
+    /// How far the timeline must scroll. Moves in big steps so the timeline isn't rebuilt on every frame.
+    private(set) var reach: Int64 = 0
     private(set) var liveTake: LiveTake?
     private(set) var levels: [UUID: StereoLevel] = [:]
     private(set) var masterLevel = StereoLevel.zero
@@ -278,7 +282,7 @@ final class StudioModel {
         selectedClip = nil
         transport = .recording
         pushToEngine()
-        liveTake = LiveTake(track: track.id, start: start, end: end)
+        liveTake = LiveTake(track: track.id, start: start, end: end, latency: audio.latency)
         playhead = start
         isCountingIn = project.countIn
         startClock(at: start)
@@ -292,7 +296,7 @@ final class StudioModel {
         defer { isSwitching = false }
         let stoppedAt = audio.renderer.currentFrame
         let anchor = self.anchor ?? audio.renderer.clockAnchor.flatMap { $0.hostSeconds > playAsked ? $0 : nil }
-        let latency = audio.latency
+        let latency = take.latency
         audio.renderer.stop(at: take.start)
         // The last notes are still on their way through the headphones and mic, so wait for them.
         try? await Task.sleep(for: .seconds(max(0, latency) + 0.15))
@@ -418,7 +422,9 @@ final class StudioModel {
         let now = renderer.currentFrame
         let heard = now - frames(seconds: audio.outputLatency)
         playhead = max(heard, min(now, playStart))
-        isCountingIn = transport == .recording && project.countIn && now <= playStart
+        if playhead > reach { reach = playhead + frames(seconds: 30) }
+        let counting = transport == .recording && project.countIn && now <= playStart
+        if counting != isCountingIn { isCountingIn = counting }
 
         for track in project.tracks { levels[track.id] = decay(levels[track.id], renderer.takeLevel(track: track.id)) }
         masterLevel = decay(masterLevel, renderer.takeMasterLevel())
@@ -433,7 +439,7 @@ final class StudioModel {
         inputLevel = max(audio.recorder.takeLevel(), inputLevel * 0.85)
         if var take = liveTake {
             if take.fileStart == nil, let host = audio.recorder.firstSampleHost, let anchor {
-                take.fileStart = RecordingTiming(firstSampleHost: host, anchor: anchor, latency: audio.latency).fileStart
+                take.fileStart = RecordingTiming(firstSampleHost: host, anchor: anchor, latency: take.latency).fileStart
                 take.framesPerPeak = Double(Waveform.baseBin) * studioSampleRate / audio.recorder.recentSamples().sampleRate
             }
             let new = audio.recorder.takePeaks()

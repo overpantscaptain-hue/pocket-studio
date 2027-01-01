@@ -47,7 +47,7 @@ struct ProjectsView: View {
                     ContentUnavailableView("No songs yet", systemImage: "waveform", description: Text("Tap New song to start your first one."))
                         .padding(.top, 40)
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
                     ForEach(library.songs) { song in card(song) }
                 }
             }
@@ -60,7 +60,7 @@ struct ProjectsView: View {
             HStack(spacing: 12) {
                 CassetteIcon().frame(width: 62, height: 40)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(song.name).font(.headline).lineLimit(1)
+                    Text(song.name).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
                     Text(song.problem ?? "\(clock(song.length)) · \(song.tracks) track\(song.tracks == 1 ? "" : "s")")
                         .font(.caption).foregroundStyle(song.problem == nil ? Theme.dim : Theme.red).lineLimit(2)
                 }
