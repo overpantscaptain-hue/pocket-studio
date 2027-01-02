@@ -59,7 +59,7 @@ private struct TrackStrip: View {
             .frame(height: 30)
             Button { if model.transport != .recording { model.selectedTrack = track.id } } label: {
                 StripName(name: track.name, color: Theme.track(track.color), isLit: model.project.isAudible(track))
-                    .overlay(alignment: .topTrailing) { if isSelected { Circle().fill(Theme.red).frame(width: 6, height: 6).padding(7) } }
+                    .overlay(alignment: .topTrailing) { if isSelected { Circle().fill(Theme.red).frame(width: 6, height: 6).padding(.top, 6).padding(.trailing, 3) } }
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Record to \(track.name)").accessibilityAddTraits(isSelected ? .isSelected : [])

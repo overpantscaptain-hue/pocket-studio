@@ -226,7 +226,7 @@ struct SoundPanel: View {
                     PanelRow(title: "My level") { Slider(value: $audio.monitorLevel, in: 0...1) { Text("My level") }.frame(width: 150) }
                     #if DEBUG
                     if CommandLine.arguments.contains("-allowMonitoring") {
-                        TimelineView(.periodic(from: .now, by: 0.5)) { _ in Text("\(audio.live.framesPlayed)").accessibilityIdentifier("live frames") }
+                        TimelineView(.periodic(from: .now, by: 0.5)) { _ in Text(verbatim: "\(audio.live.framesPlayed)").accessibilityIdentifier("live frames") }
                     }
                     #endif
                 }

@@ -55,7 +55,12 @@ struct EffectsPanel: View {
     private struct Kind: Identifiable { var kind: EffectKind; var id: String { kind.rawValue } }
 
     private func grid<Item: Identifiable>(_ items: [Item], @ViewBuilder cell: @escaping (Item) -> some View) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible())], spacing: 6) { ForEach(items) { cell($0) } }
+        // Not a lazy grid: VoiceOver should find what's further down without scrolling there first.
+        VStack(spacing: 6) {
+            ForEach(Array(stride(from: 0, to: items.count, by: 2)), id: \.self) { first in
+                HStack(spacing: 6) { ForEach(items[first..<min(first + 2, items.count)]) { cell($0).frame(maxWidth: .infinity) } }
+            }
+        }
     }
 
     private struct Choice: View {
