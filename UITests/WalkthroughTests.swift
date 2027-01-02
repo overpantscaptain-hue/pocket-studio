@@ -295,6 +295,70 @@ final class WalkthroughTests: XCTestCase {
         XCTAssertTrue(app.buttons["Options for Disc rot"].waitForExistence(timeout: 5))
     }
 
+    private func flip(_ name: String) {
+        let toggle = app.switches[name].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "No switch named \(name)")
+        toggle.tap()
+    }
+
+    func testFreezingATrack() {
+        openDemo()
+        showTrackControls(false)
+        tap("Mixer"); tap("Effects on Acoustic L"); sleep(1)
+        flip("Freeze track")
+        let toggle = app.switches["Freeze track"].firstMatch
+        expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: toggle)
+        waitForExpectations(timeout: 60)
+        snap("36 frozen")
+        tap("Loop"); tap("Play"); sleep(3)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        tap("Stop")
+        // Touching an effect thaws it, and undo brings the ice back.
+        tap("Tape on"); sleep(1)
+        XCTAssertEqual(toggle.value as? String, "0", "It should thaw when an effect changes")
+        tap("Undo"); sleep(1)
+        XCTAssertEqual(toggle.value as? String, "1")
+        // It's still frozen after closing and opening the song.
+        tap("Close panel"); tap("Songs"); openDemo()
+        tap("Mixer"); tap("Effects on Acoustic L"); sleep(1)
+        XCTAssertEqual(toggle.value as? String, "1", "It should stay frozen")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        flip("Freeze track"); sleep(1)
+        XCTAssertEqual(toggle.value as? String, "0")
+    }
+
+    func testPlayingLiveThroughEffects() {
+        app.terminate()
+        app.launchArguments = ["-demoSong", "-allowMonitoring"]
+        app.launch()
+        openDemo()
+        showTrackControls(false)
+        tap("Record to Acoustic L")
+        tap("Headphones and mic")
+        flip("Hear myself")
+        let frames = app.staticTexts["live frames"].firstMatch
+        allowMicIfAsked(until: frames)
+        XCTAssertTrue(frames.waitForExistence(timeout: 20))
+        sleep(2)
+        let before = Int(frames.label) ?? 0
+        sleep(3)
+        XCTAssertGreaterThan((Int(frames.label) ?? 0) - before, 48_000, "Sound should be going through the effects")
+        snap("37 hearing yourself")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        // Changing effects and recording while listening.
+        tap("Close panel"); tap("Mixer"); tap("Effects on Acoustic L"); sleep(1)
+        tap("Tape on"); tap("Add effect"); tap("Fuzz"); sleep(1)
+        tap("Close panel"); tap("Mixer"); sleep(1)
+        tap("Record")
+        XCTAssertTrue(app.buttons["Stop recording"].waitForExistence(timeout: 10))
+        sleep(5)
+        tap("Stop recording")
+        XCTAssertTrue(app.buttons["Quick double"].waitForExistence(timeout: 10), "The take should be there")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        tap("Headphones and mic"); flip("Hear myself"); sleep(1)
+        XCTAssertTrue(frames.waitForNonExistence(timeout: 5))
+    }
+
     func testExport() {
         openDemo()
         tap("More")

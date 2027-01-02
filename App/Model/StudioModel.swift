@@ -46,7 +46,10 @@ final class StudioModel {
     var selectedClip: UUID?
     var selectedTrack: UUID? {
         // Open effects follow you from track to track.
-        didSet { if case .effects(.some(let old)) = panel, old != selectedTrack { panel = selectedTrack.map { .effects($0) } } }
+        didSet {
+            if case .effects(.some(let old)) = panel, old != selectedTrack { panel = selectedTrack.map { .effects($0) } }
+            loadLiveEffects()
+        }
     }
     var panel: Panel?
     var isMixing = false
@@ -110,14 +113,19 @@ final class StudioModel {
         audio.shutDown()
         saveNow()
         // Undo ends here, so copies that nothing uses anymore can go. Recordings are never touched.
-        let used = Set(project.tracks.flatMap(\.clips).map(\.file))
-        for file in processedFiles.subtracting(used) { try? FileManager.default.removeItem(at: folder.audioURL(file)) }
+        for file in processedFiles.subtracting(project.files) { try? FileManager.default.removeItem(at: folder.audioURL(file)) }
     }
 
     private func loadAudio() {
         var missing: [String] = []
-        for file in Set(project.tracks.flatMap(\.clips).map(\.file)) where sources[file] == nil {
+        for file in project.files where sources[file] == nil {
             do { try addSource(file) } catch { missing.append(file) }
+        }
+        for t in project.tracks.indices {
+            guard let file = project.tracks[t].frozen else { continue }
+            processedFiles.insert(file)
+            // Nothing is lost without it: the track just plays from its clips and effects again.
+            if missing.contains(file) { project.tracks[t].frozen = nil; missing.removeAll { $0 == file } }
         }
         if !missing.isEmpty {
             problem = "Some audio in this song couldn't be found, so those clips will be silent: \(missing.sorted().joined(separator: ", "))"
@@ -167,6 +175,8 @@ final class StudioModel {
     }
 
     private func apply(_ new: Project) {
+        var new = new
+        new.thaw(since: project)
         let leavesNormalSpeed = project.semitones == 0 && new.semitones != 0
         project = new
         project.modified = Date()
@@ -190,6 +200,32 @@ final class StudioModel {
 
     private func pushToEngine() {
         audio.renderer.load(project, sources: sources, metronome: project.metronome, useLoop: transport != .recording || liveTake?.loop != nil)
+        loadLiveEffects()
+    }
+
+    /// What you play is heard through the track you'd record it on.
+    private func loadLiveEffects() {
+        audio.live.load(project.trackIndex(selectedTrack).map { project.tracks[$0].effects } ?? [], tempo: project.tempo)
+    }
+
+    /// Turns a track into plain audio for the time being, so its effects take no work to play. Again turns it back.
+    func toggleFreeze(_ id: UUID) {
+        guard transport != .recording, !isProcessing, busy == nil, let t = project.trackIndex(id) else { return }
+        if project.tracks[t].frozen != nil { editTrack(id) { $0.frozen = nil }; return }
+        isProcessing = true; busy = "Freezing…"
+        let song = project, sources = sources, file = "frozen \(UUID().uuidString).wav", url = folder.audioURL(file)
+        Task {
+            defer { busy = nil; isProcessing = false }
+            do {
+                try await Task.detached(priority: .userInitiated) { try Exporter.freeze(id, of: song, sources: sources, to: url) }.value
+                processedFiles.insert(file)
+                // Changed while it was working, so it no longer matches.
+                guard let now = project.trackIndex(id), project.tracks[now].clips == song.tracks[t].clips,
+                      project.tracks[now].effects == song.tracks[t].effects, project.tempo == song.tempo else { return }
+                try addSource(file)
+                editTrack(id) { $0.frozen = file }
+            } catch { problem = error.localizedDescription }
+        }
     }
 
     func undo() { endClipDrag(); guard transport != .recording, let p = history.undo(project) else { return }; restore(p) }
@@ -328,6 +364,7 @@ final class StudioModel {
         var recorded = project
         recorded.tracks = before.tracks
         history.record(recorded)
+        project.thaw(since: before)
         apply(project)
         if let at = project.clip(selectedClip) { selectedTrack = project.tracks[at.track].id }
     }

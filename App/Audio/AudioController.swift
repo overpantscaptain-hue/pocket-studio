@@ -56,14 +56,17 @@ final class AudioController {
         didSet { defaults.set(rawMic, forKey: "rawMic"); rebuildIfMicIsOn() }
     }
     var monitorLevel: Float {
-        didSet { defaults.set(monitorLevel, forKey: "monitorLevel"); monitorMixer?.outputVolume = monitorLevel }
+        didSet { defaults.set(monitorLevel, forKey: "monitorLevel"); live.level = monitorLevel }
     }
-    @ObservationIgnored private var monitorMixer: AVAudioMixerNode?
+    /// What you hear yourself through.
+    var live: LiveEffects { LiveEffectsUnit.effects }
+    @ObservationIgnored private var engineMonitors = false
 
     init() {
         channels = InputChannels(rawValue: defaults.string(forKey: "inputChannels") ?? "") ?? .first
         rawMic = defaults.bool(forKey: "rawMic")
         monitorLevel = defaults.object(forKey: "monitorLevel") as? Float ?? 1
+        live.level = monitorLevel
         observe()
     }
 
@@ -74,7 +77,7 @@ final class AudioController {
     /// True when sound is flowing, with the microphone connected only when something needs it.
     var isReady: Bool {
         guard let engine else { return false }
-        return engine.isRunning && engineHasMic == needsMic && (monitorMixer != nil) == isMonitoring
+        return engine.isRunning && engineHasMic == needsMic && engineMonitors == isMonitoring
     }
 
     /// Gets the sound going. The phone's audio hardware can take seconds to answer, so for playback
@@ -135,7 +138,7 @@ final class AudioController {
     private func tearDown() {
         if engineHasMic { engine?.inputNode.removeTap(onBus: 0) }
         engine?.stop()
-        engine = nil; monitorMixer = nil; engineHasMic = false
+        engine = nil; engineMonitors = false; engineHasMic = false
         recorder.clearRecent()
     }
 
@@ -181,15 +184,16 @@ final class AudioController {
                 let format = engine.inputNode.outputFormat(forBus: 0)
                 guard format.sampleRate > 0, format.channelCount > 0 else { throw AudioProblem.noInput }
                 if isMonitoring {
-                    let mixer = AVAudioMixerNode()
-                    engine.attach(mixer)
-                    engine.connect(engine.inputNode, to: mixer, format: format)
-                    // Folding to mono puts a guitar on input 1 in both ears.
+                    let fold = AVAudioMixerNode(), spread = AVAudioMixerNode(), effects = LiveEffectsUnit.makeNode()
+                    for node in [fold, spread, effects] { engine.attach(node) }
+                    engine.connect(engine.inputNode, to: fold, format: format)
+                    // Folding to mono puts a guitar on input 1 in both ears. The effects then get both sides to work with.
                     let width: AVAudioChannelCount = channels == .both && format.channelCount > 1 ? 2 : 1
-                    engine.connect(mixer, to: engine.mainMixerNode,
-                                   format: AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: width))
-                    mixer.outputVolume = monitorLevel
-                    monitorMixer = mixer
+                    engine.connect(fold, to: spread, format: AVAudioFormat(standardFormatWithSampleRate: studioSampleRate, channels: width))
+                    let stereo = AVAudioFormat(standardFormatWithSampleRate: studioSampleRate, channels: 2)
+                    engine.connect(spread, to: effects, format: stereo)
+                    engine.connect(effects, to: engine.mainMixerNode, format: stereo)
+                    engineMonitors = true
                 }
                 Self.installTap(on: engine.inputNode, recorder: recorder, channels: channels)
             }
@@ -238,10 +242,19 @@ final class AudioController {
         }
     }
 
+    /// Through the speaker it would only howl.
+    var mayMonitor: Bool {
+        #if DEBUG
+        // The build server has no headphones to plug in.
+        if CommandLine.arguments.contains("-allowMonitoring") { return true }
+        #endif
+        return output.allowsMonitoring
+    }
+
     func setMonitoring(_ on: Bool) async throws {
         guard on != isMonitoring, !isRecording else { return }
         if on { try await askForMic() }
-        guard !on || output.allowsMonitoring else { return }
+        guard !on || mayMonitor else { return }
         isMonitoring = on
         do { try await prepare() } catch { isMonitoring = false; throw error }
     }
@@ -343,7 +356,7 @@ final class AudioController {
             let reason = (info[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
             let previous = me.output
             me.refreshRoute()
-            if me.isMonitoring, !me.output.allowsMonitoring { me.isMonitoring = false; me.restartIfNeeded(force: true) }
+            if me.isMonitoring, !me.mayMonitor { me.isMonitoring = false; me.restartIfNeeded(force: true) }
             // Unplugging headphones shouldn't blast the song out of the speaker.
             if reason == .oldDeviceUnavailable || (me.isRecording && me.output != previous) { me.onMustStop?() }
         }

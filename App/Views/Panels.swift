@@ -221,9 +221,14 @@ struct SoundPanel: View {
                 CompactToggle(title: "Hear myself", isOn: Binding(get: { audio.isMonitoring }, set: { on in
                     Task { do { try await audio.setMonitoring(on) } catch { problem = error.localizedDescription } }
                 }))
-                .disabled(!audio.output.allowsMonitoring).panelRow()
+                .disabled(!audio.mayMonitor).panelRow()
                 if audio.isMonitoring {
                     PanelRow(title: "My level") { Slider(value: $audio.monitorLevel, in: 0...1) { Text("My level") }.frame(width: 150) }
+                    #if DEBUG
+                    if CommandLine.arguments.contains("-allowMonitoring") {
+                        TimelineView(.periodic(from: .now, by: 0.5)) { _ in Text("\(audio.live.framesPlayed)").accessibilityIdentifier("live frames") }
+                    }
+                    #endif
                 }
                 if let note = audio.output.monitoringNote { Text(note).panelNote() }
 

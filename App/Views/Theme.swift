@@ -28,6 +28,7 @@ enum Theme {
     static let green = Color(hex: 0x4CC38A)
     static let blue = Color(hex: 0x5E9EEA)
     static let yellow = Color(hex: 0xE6C34A)
+    static let ice = Color(hex: 0x8FD6EA)
     static let onAccent = Color(hex: 0x17120A)
 
     // Equal lightness, so no track shouts over another.

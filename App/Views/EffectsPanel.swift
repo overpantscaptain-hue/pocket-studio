@@ -104,6 +104,11 @@ struct EffectsPanel: View {
                     withAnimation(.snappy(duration: 0.25)) { edit { $0.removeAll { $0.id == effect.id } } }
                 }
             }
+            if let t = model.project.trackIndex(track), !model.project.tracks[t].clips.isEmpty {
+                CompactToggle(title: "Freeze track", isOn: Binding(get: { model.project.tracks.indices.contains(t) && model.project.tracks[t].frozen != nil },
+                                                                   set: { _ in if let track { model.toggleFreeze(track) } }))
+                    .panelRow().padding(.top, 4)
+            }
         }
     }
 

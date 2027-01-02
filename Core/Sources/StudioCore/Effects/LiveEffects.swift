@@ -10,10 +10,13 @@ public final class LiveEffects: @unchecked Sendable {
 
     private let inbox = Mutex<Plan?>(nil)
     private let planInUse = Atomic<Int>(0)
+    private let sharedLevel = Atomic<UInt32>(Float(1).bitPattern)
+    private let played = Atomic<Int64>(0)
 
     // Audio thread only
     private var plan: Plan?
     private var clock: Int64 = 0
+    private var gain: Float?
 
     // Main thread only
     private var plans: [Plan] = []
@@ -22,6 +25,15 @@ public final class LiveEffects: @unchecked Sendable {
     private var loaded: (effects: [Effect], tempo: TempoMap)?
 
     public init() {}
+
+    /// How loud you hear yourself. It comes after the effects, so it doesn't change their sound.
+    public var level: Float {
+        get { Float(bitPattern: sharedLevel.load(ordering: .relaxed)) }
+        set { sharedLevel.store(newValue.bitPattern, ordering: .relaxed) }
+    }
+
+    /// How much sound has gone through so far.
+    public var framesPlayed: Int64 { played.load(ordering: .relaxed) }
 
     public func load(_ effects: [Effect], tempo: TempoMap) {
         if let loaded, loaded.effects == effects, loaded.tempo == tempo { return }
@@ -43,6 +55,12 @@ public final class LiveEffects: @unchecked Sendable {
             if let new = box { plan = new; box = nil; planInUse.store(new.id, ordering: .releasing) }
         }
         if let plan, !plan.chain.isEmpty { _ = plan.effects.run(plan.chain, left, right, n, clock: clock, position: clock) }
+        let target = level
+        var now = gain ?? target
+        let step = (target - now) / Float(max(n, 1))
+        for i in 0..<n { now += step; left[i] = Renderer.softLimit(left[i] * now); right[i] = Renderer.softLimit(right[i] * now) }
+        gain = target
         clock += Int64(n)
+        played.store(clock, ordering: .relaxed)
     }
 }

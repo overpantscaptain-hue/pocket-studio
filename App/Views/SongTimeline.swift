@@ -624,7 +624,7 @@ private struct TrackHeader: View {
                 HStack(spacing: 2) {
                     if track.isMuted { badge("M", Theme.blue) }
                     if track.isSoloed { badge("S", Theme.yellow) }
-                    if track.effects.contains(where: \.isOn) { badge("FX", Theme.accent) }
+                    if track.frozen != nil { badge("FX", Theme.ice) } else if track.effects.contains(where: \.isOn) { badge("FX", Theme.accent) }
                 }
                 .padding(.top, 4).padding(.leading, 2)
             }
@@ -640,7 +640,7 @@ private struct TrackHeader: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Record to \(track.name)")
-        .accessibilityValue([track.isMuted ? "Muted" : nil, track.isSoloed ? "Soloed" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue([track.isMuted ? "Muted" : nil, track.isSoloed ? "Soloed" : nil, track.frozen == nil ? nil : "Frozen"].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, select)
     }
@@ -674,7 +674,7 @@ private struct TrackHeader: View {
                         model.editTrack(track.id, "pan \(track.id)") { $0.pan = value }
                     } onEnd: { model.endGesture() }
                     Button("FX") { model.openEffects(on: track.id) }
-                        .buttonStyle(TrackSwitchStyle(color: track.effects.contains(where: \.isOn) ? Theme.accent : nil)).disabled(isRecording)
+                        .buttonStyle(TrackSwitchStyle(color: track.frozen != nil ? Theme.ice : track.effects.contains(where: \.isOn) ? Theme.accent : nil)).disabled(isRecording)
                         .accessibilityLabel("Effects on \(track.name)")
                 }
             }
@@ -697,6 +697,9 @@ private struct TrackHeader: View {
 
     @ViewBuilder private var options: some View {
         Button("Effects", systemImage: "dial.medium") { model.openEffects(on: track.id) }
+        if track.frozen != nil || (!track.effects.isEmpty && !track.clips.isEmpty) {
+            Button(track.frozen == nil ? "Freeze" : "Unfreeze", systemImage: "snowflake") { model.toggleFreeze(track.id) }
+        }
         Button("Rename", systemImage: "pencil") { name = track.name; isRenaming = true }
         Picker("Change icon", systemImage: TrackIcon(track).symbol, selection: Binding(get: { TrackIcon(track) }, set: { new in change { $0.icon = new.rawValue } })) {
             ForEach(TrackIcon.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol) }

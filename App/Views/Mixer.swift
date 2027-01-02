@@ -40,7 +40,7 @@ private struct TrackStrip: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            EffectSlots(title: "Effects on \(track.name)", effects: track.effects, isOpen: isOpen) { model.openEffects(on: track.id) }
+            EffectSlots(title: "Effects on \(track.name)", effects: track.effects, isOpen: isOpen, isFrozen: track.frozen != nil) { model.openEffects(on: track.id) }
             Knob(title: "Pan for \(track.name)", value: track.pan, range: -1...1, reset: 0, label: panLabel) { value in
                 model.editTrack(track.id, "pan \(track.id)") { $0.pan = value }
             } onEnd: { model.endGesture() }
@@ -135,6 +135,7 @@ private struct EffectSlots: View {
     var title: String
     var effects: [Effect]
     var isOpen: Bool
+    var isFrozen = false
     var onTap: () -> Void
     private static let rows = 4
 
@@ -145,7 +146,7 @@ private struct EffectSlots: View {
                 let shown = effects.count > Self.rows ? Self.rows - 1 : effects.count
                 ForEach(effects.prefix(shown)) { effect in
                     HStack(spacing: 4) {
-                        Circle().fill(effect.isOn ? Theme.accent : Theme.tertiary.opacity(0.5)).frame(width: 4, height: 4)
+                        Circle().fill(effect.isOn ? isFrozen ? Theme.ice : Theme.accent : Theme.tertiary.opacity(0.5)).frame(width: 4, height: 4)
                         Text(effect.kind.title).foregroundStyle(effect.isOn ? Theme.text : Theme.tertiary)
                     }
                 }
@@ -159,6 +160,9 @@ private struct EffectSlots: View {
             .padding(6)
             .frame(maxWidth: .infinity, alignment: .topLeading).frame(height: 68, alignment: .topLeading)
             .background(Theme.well, in: .rect(cornerRadius: 6))
+            .overlay(alignment: .bottomTrailing) {
+                if isFrozen { Image(systemName: "snowflake").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.ice).padding(5) }
+            }
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(isOpen ? Theme.accent.opacity(0.8) : Theme.hairline))
             .padding(.horizontal, 5).padding(.top, 6)
             .contentShape(Rectangle())
