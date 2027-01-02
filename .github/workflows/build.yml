@@ -57,6 +57,9 @@ jobs:
           xcodebuild test $ONLY -project PocketStudio.xcodeproj -scheme PocketStudio -destination "id=$ID" \
             -derivedDataPath build/dd -resultBundlePath build/result.xcresult -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO | grep -E "error:|Test Case|TEST|BUILD|crash"
+      - name: Crash reports
+        if: failure()
+        run: sleep 10; python3 .github/crashes.py
       - name: Collect screenshots
         if: always()
         run: xcrun xcresulttool export attachments --path build/result.xcresult --output-path shots
