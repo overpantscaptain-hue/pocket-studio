@@ -24,9 +24,15 @@ final class WalkthroughTests: XCTestCase {
         button.tap()
     }
 
-    private func allowMicIfAsked() {
+    /// The question can take a while to come up on a busy build server.
+    private func allowMicIfAsked(until ready: XCUIElement? = nil) {
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
-        if allow.waitForExistence(timeout: 4) { allow.tap() }
+        let end = Date.now.addingTimeInterval(ready == nil ? 8 : 40)
+        while Date.now < end {
+            if allow.exists { allow.tap(); return }
+            if let ready, ready.exists { return }
+            usleep(300_000)
+        }
     }
 
     private func openDemo() {
@@ -111,7 +117,7 @@ final class WalkthroughTests: XCTestCase {
         tap("New song")
         tap("Loop")
         tap("Record")
-        allowMicIfAsked()
+        allowMicIfAsked(until: app.buttons["Stop recording"])
         XCTAssertTrue(app.buttons["Stop recording"].waitForExistence(timeout: 10))
         // A bar of count-in, then four-bar passes of 8 seconds.
         sleep(22)
@@ -214,7 +220,7 @@ final class WalkthroughTests: XCTestCase {
         XCTAssertTrue(app.buttons["Record"].waitForExistence(timeout: 10))
         showTrackControls(true)
         tap("Record")
-        allowMicIfAsked()
+        allowMicIfAsked(until: app.buttons["Stop recording"])
         XCTAssertTrue(app.buttons["Stop recording"].waitForExistence(timeout: 10))
         sleep(5)
         snap("09 recording")
