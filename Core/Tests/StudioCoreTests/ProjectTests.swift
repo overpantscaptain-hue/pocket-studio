@@ -70,6 +70,32 @@ func temporaryFolder() throws -> URL {
         #expect(try store.load(folder).name == "New name")
     }
 
+    /// Written by build 9 itself, before clips had fades, speed or takes.
+    @Test func songsFromBuild9StillOpen() throws {
+        let saved = #"""
+        {"countIn": true, "created": "2027-01-02T12:43:22Z", "format": 1, "masterVolume": 0.9, "metronome": true, "modified": "2027-01-02T12:43:22Z", "name": "Made in build 9", "tempo": {"bpm": 92, "changes": [{"bar": 0, "signature": {"beats": 4, "unit": 4}}]}, "tracks": [{"clips": [{"file": "Vocal 1.wav", "gain": 0.5, "id": "7A60BB93-EC00-4629-BE87-92C676A66465", "isTake": true, "length": 480000, "name": "Vocal", "sourceOffset": 4800, "start": 96000}, {"file": "Vocal 2.wav", "gain": 1, "id": "EF107D8E-4486-4E5A-9CDE-30C53E224292", "isTake": false, "length": 48000, "name": "Vocal", "sourceOffset": 0, "start": 600000}], "color": 0, "id": "C339A697-7493-4A6C-94DA-6C129A04FC78", "isMuted": false, "isSoloed": false, "name": "Vocal", "pan": -0.25, "volume": 0.8}, {"clips": [], "color": 0, "id": "2EB859E0-3BBB-49ED-9554-8934FAE49B3E", "isMuted": true, "isSoloed": false, "name": "Guitar", "pan": 0, "volume": 1}]}
+        """#
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProjectStore(root: root)
+        let folder = ProjectFolder(url: root.appendingPathComponent("Old song"))
+        try FileManager.default.createDirectory(at: folder.audio, withIntermediateDirectories: true)
+        try Data(saved.utf8).write(to: folder.file)
+        let song = try store.load(folder)
+        #expect(song.name == "Made in build 9" && song.tempo.bpm == 92 && song.masterVolume == 0.9)
+        #expect(song.semitones == 0 && song.rate == 1)
+        #expect(song.tracks.map(\.name) == ["Vocal", "Guitar"] && song.tracks.map(\.isMuted) == [false, true])
+        #expect(song.tracks[0].volume == 0.8 && song.tracks[0].pan == -0.25)
+        let clips = song.tracks[0].clips
+        #expect(clips.map(\.file) == ["Vocal 1.wav", "Vocal 2.wav"])
+        #expect(clips.map(\.start) == [96_000, 600_000] && clips.map(\.length) == [480_000, 48_000])
+        #expect(clips.map(\.sourceOffset) == [4_800, 0] && clips.map(\.gain) == [0.5, 1] && clips.map(\.isTake) == [true, false])
+        #expect(clips.allSatisfy { $0.fadeIn == 0 && $0.fadeOut == 0 && $0.semitones == 0 && !$0.isReversed && $0.original == nil && $0.takes.isEmpty })
+        // And it comes back the same after this version saves it.
+        try store.save(song, in: folder)
+        #expect(try store.load(folder).tracks == song.tracks)
+    }
+
     @Test func unreadableSongsAreListedNotHidden() throws {
         let root = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: root) }
