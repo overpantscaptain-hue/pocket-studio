@@ -612,9 +612,10 @@ private struct TrackHeader: View {
                     .foregroundStyle(model.project.isAudible(track) ? Theme.track(track.color) : Theme.silenced)
                     .frame(height: 24)
                 Text(track.name).font(.system(size: 9, weight: .medium)).foregroundStyle(isSelected ? Theme.text : Theme.secondary)
-                    .lineLimit(1).truncationMode(.tail)
+                    // Names often differ only at the end, like "Acoustic L" and "Acoustic R".
+                    .lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.8)
             }
-            .padding(.leading, 4).padding(.trailing, 3)
+            .padding(.leading, 3).padding(.trailing, 2)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topTrailing) {
                 if isSelected { Circle().fill(Theme.red).frame(width: 6, height: 6).padding(.top, 6).padding(.trailing, 3) }
