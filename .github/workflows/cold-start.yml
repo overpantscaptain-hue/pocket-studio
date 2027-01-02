@@ -1,0 +1,25 @@
+name: Cold start
+on: { push: { branches: [cold-start] } }
+permissions: { contents: read }
+jobs:
+  open:
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy: { fail-fast: false, matrix: { machine: [1, 2, 3, 4] } }
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install xcodegen && xcodegen generate
+      - name: Open a song on a freshly started simulator, five times
+        run: |
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) if 'iOS-26' in k for x in d[k] if x['name'].startswith('iPhone')][0])")
+          run() { xcodebuild $1 -project PocketStudio.xcodeproj -scheme PocketStudio -destination "id=$ID" -derivedDataPath build/dd -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO "${@:2}"; }
+          run build-for-testing > build.log || { tail -40 build.log; exit 1; }
+          failed=0
+          for i in 1 2 3 4 5; do
+            xcrun simctl shutdown $ID 2>/dev/null; xcrun simctl erase $ID; xcrun simctl boot $ID && xcrun simctl bootstatus $ID > /dev/null
+            echo "TRY $i $(date +%T)"
+            run test-without-building -only-testing:PocketStudioUITests/WalkthroughTests/testExport 2>&1 | grep -E "error:|Test Case.*(passed|failed)|not running"
+            [ ${PIPESTATUS[0]} = 0 ] || failed=$((failed + 1))
+          done
+          sleep 10; python3 .github/crashes.py
+          echo "FAILED $failed of 5"; [ $failed = 0 ]
