@@ -12,6 +12,7 @@ public final class LiveEffects: @unchecked Sendable {
     private let planInUse = Atomic<Int>(0)
     private let sharedLevel = Atomic<UInt32>(Float(1).bitPattern)
     private let played = Atomic<Int64>(0)
+    private let startsOver = Atomic<Bool>(false)
 
     // Audio thread only
     private var plan: Plan?
@@ -31,6 +32,9 @@ public final class LiveEffects: @unchecked Sendable {
         get { Float(bitPattern: sharedLevel.load(ordering: .relaxed)) }
         set { sharedLevel.store(newValue.bitPattern, ordering: .relaxed) }
     }
+
+    /// Forgets the echoes of whatever was played before.
+    public func startOver() { startsOver.store(true, ordering: .relaxed) }
 
     /// How much sound has gone through so far.
     public var framesPlayed: Int64 { played.load(ordering: .relaxed) }
@@ -54,6 +58,7 @@ public final class LiveEffects: @unchecked Sendable {
         _ = inbox.withLockIfAvailable { box in
             if let new = box { plan = new; box = nil; planInUse.store(new.id, ordering: .releasing) }
         }
+        if startsOver.exchange(false, ordering: .relaxed) { plan.map { $0.effects.restart($0.chain) } }
         if let plan, !plan.chain.isEmpty { _ = plan.effects.run(plan.chain, left, right, n, clock: clock, position: clock) }
         let target = level
         var now = gain ?? target

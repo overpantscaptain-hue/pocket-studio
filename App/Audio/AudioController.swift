@@ -194,6 +194,7 @@ final class AudioController {
                     engine.connect(spread, to: effects, format: stereo)
                     engine.connect(effects, to: engine.mainMixerNode, format: stereo)
                     engineMonitors = true
+                    live.startOver()
                 }
                 Self.installTap(on: engine.inputNode, recorder: recorder, channels: channels)
             }

@@ -106,8 +106,8 @@ final class StudioModel {
     func close() async {
         endClipDrag()
         await stopAndWait()
-        // A take may still be finishing; never walk away from it.
-        while isSwitching { try? await Task.sleep(for: .milliseconds(30)) }
+        // A take may still be finishing; never walk away from it, or leave files from half-done work behind.
+        while isSwitching || isProcessing { try? await Task.sleep(for: .milliseconds(30)) }
         ticker?.cancel()
         audio.onMustStop = nil
         audio.shutDown()

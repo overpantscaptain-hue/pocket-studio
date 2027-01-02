@@ -382,6 +382,14 @@ private func strum(_ i: Int) -> Float {
         }
         // The track's effects start fully on, and live ones fade in over a few milliseconds.
         #expect(abs(db(rms(l[24_000...])) - db(rms(track.l[24_000...]))) < 1)
+        // Starting over leaves no echo behind.
+        var quiet = [Float](repeating: 0, count: 512), quiet2 = quiet
+        live.process(&quiet, &quiet2, frames: 512)
+        #expect(rms(quiet[...]) > 0.001)
+        live.startOver()
+        quiet = [Float](repeating: 0, count: 512); quiet2 = quiet
+        live.process(&quiet, &quiet2, frames: 512)
+        #expect(rms(quiet[...]) < 0.0001)
         live.load([], tempo: p.tempo)
         var a: [Float] = [0.5, -0.5], b = a
         live.process(&a, &b, frames: 2)
