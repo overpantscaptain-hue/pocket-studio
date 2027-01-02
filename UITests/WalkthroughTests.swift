@@ -57,6 +57,35 @@ final class WalkthroughTests: XCTestCase {
         sleep(1)
     }
 
+    /// The phone's audio hardware can take a long time to answer. Here it takes 20 seconds, and nothing else may wait for it.
+    func testSlowSoundKeepsNobodyWaiting() {
+        app.terminate()
+        app.launchArguments = ["-demoSong", "-slowAudio"]
+        app.launch()
+        openDemo()
+        showTrackControls(false)
+        // Editing works before there's any sound.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.56)).tap()
+        let whole = clipInfo
+        drag("Clip end", by: -80)
+        XCTAssertNotEqual(clipInfo, whole, "Trimming shouldn't wait for the sound")
+        // Leave while it's still starting, and come back.
+        tap("Songs")
+        openDemo()
+        tap("Play")
+        XCTAssertTrue(app.staticTexts["Starting sound…"].waitForExistence(timeout: 10), "It should say what it's waiting for")
+        snap("25 starting sound")
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 90), "It should play once the sound is ready")
+        XCTAssertFalse(app.staticTexts["Starting sound…"].exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        // The song really moves.
+        let position = app.otherElements["Song position"].firstMatch
+        let before = position.value as? String
+        sleep(3)
+        XCTAssertNotEqual(position.value as? String, before, "The song should be playing")
+        tap("Stop")
+    }
+
     func testSwipingTheTrackPanel() {
         openDemo()
         showTrackControls(false)

@@ -60,6 +60,7 @@ final class StudioModel {
     @ObservationIgnored private var playAsked = 0.0
     @ObservationIgnored private var anchor: ClockAnchor?
     @ObservationIgnored private var isSwitching = false
+    @ObservationIgnored private var isWaitingForSound = false
     @ObservationIgnored private var beforeDouble: Project?
     /// The song as it was when a clip drag began. Every step is worked out from here,
     /// so passing over other clips on the way doesn't cut them.
@@ -80,7 +81,8 @@ final class StudioModel {
     func appear() {
         audio.onMustStop = { [weak self] in self?.stop() }
         pushToEngine()
-        do { try audio.start() } catch { problem = error.localizedDescription }
+        // In the background, so the song can be looked through and edited right away.
+        Task { do { try await audio.prepare() } catch is CancellationError {} catch { problem = error.localizedDescription } }
         ticker?.cancel()
         ticker = Task { [weak self] in
             while !Task.isCancelled {
@@ -315,8 +317,20 @@ final class StudioModel {
     func togglePlay() { transport == .stopped ? play() : stop() }
 
     func play() {
-        guard transport == .stopped, !isSwitching else { return }
-        do { try audio.start() } catch { problem = error.localizedDescription; return }
+        guard transport == .stopped, !isSwitching, !isWaitingForSound else { return }
+        if audio.isReady { startPlaying(); return }
+        isWaitingForSound = true
+        Task {
+            let message = "Starting sound…"
+            let notice = Task { try? await Task.sleep(for: .seconds(0.6)); if !Task.isCancelled, busy == nil { busy = message } }
+            defer { notice.cancel(); if busy == message { busy = nil }; isWaitingForSound = false }
+            do { try await audio.prepare() } catch is CancellationError { return } catch { problem = error.localizedDescription; return }
+            // A recording may have begun during the wait.
+            if transport == .stopped, !isSwitching { startPlaying() }
+        }
+    }
+
+    private func startPlaying() {
         transport = .playing
         pushToEngine()
         startClock(at: playhead)
@@ -423,7 +437,8 @@ final class StudioModel {
         var recorded: RecordedFile?
         do { recorded = try audio.finishRecording() } catch { problem = error.localizedDescription }
         let failure = audio.recorder.failure
-        try? audio.start()
+        // Lets go of the microphone. The take is kept without waiting for it.
+        Task { try? await audio.prepare() }
         pushToEngine()
         guard let recorded, let anchor else {
             abandonTake()

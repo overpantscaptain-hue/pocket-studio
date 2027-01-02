@@ -39,6 +39,10 @@ final class AudioController {
 
     @ObservationIgnored private var engine: AVAudioEngine?
     @ObservationIgnored private var engineHasMic = false
+    /// Sound being switched on in the background. Ends with what went wrong, if anything.
+    @ObservationIgnored private var starting: Task<(any Error)?, Never>?
+    /// Goes up when a song closes, so a start that was meant for it can tell.
+    @ObservationIgnored private var visit = 0
     @ObservationIgnored private var isRecording = false
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private let session = AVAudioSession.sharedInstance()
@@ -67,16 +71,65 @@ final class AudioController {
 
     private var needsMic: Bool { isRecording || isMonitoring || isTuning }
 
-    /// Makes sure sound is flowing, with the microphone connected only when something needs it.
-    func start() throws {
-        if let engine, engine.isRunning, engineHasMic == needsMic, (monitorMixer != nil) == isMonitoring { return }
-        try rebuild()
+    /// True when sound is flowing, with the microphone connected only when something needs it.
+    var isReady: Bool {
+        guard let engine else { return false }
+        return engine.isRunning && engineHasMic == needsMic && (monitorMixer != nil) == isMonitoring
+    }
+
+    /// Gets the sound going. The phone's audio hardware can take seconds to answer, so for playback
+    /// this happens in the background and the screen stays usable.
+    func prepare() async throws {
+        let visit = visit
+        while let starting { _ = await starting.value }
+        guard visit == self.visit else { throw CancellationError() }
+        if isReady { return }
+        if needsMic { try rebuild(); return }
+        tearDown()
+        let renderer = renderer, setup = sessionSetup
+        let task = Task { () async -> (any Error)? in
+            defer { starting = nil }
+            let started = await Task.detached(priority: .userInitiated) {
+                #if DEBUG
+                // Lets the tests check that slow hardware keeps nobody waiting.
+                if CommandLine.arguments.contains("-slowAudio") { try? await Task.sleep(for: .seconds(20)) }
+                #endif
+                return Started { try Self.startPlayback(renderer, setup) }
+            }.value
+            guard visit == self.visit else {
+                await Task.detached { started.discard() }.value
+                return CancellationError()
+            }
+            if let error = started.error { return error }
+            engine = started.engine
+            // The app was put away in the meantime. It starts again on the next play.
+            if UIApplication.shared.applicationState == .background { tearDown(); return CancellationError() }
+            restartIfNeeded(force: false)
+            refreshRoute()
+            return nil
+        }
+        starting = task
+        if let error = await task.value { throw error }
+        guard visit == self.visit else { throw CancellationError() }
+    }
+
+    /// Carries a running engine, or the reason there isn't one, back from the background.
+    private struct Started: @unchecked Sendable {
+        var engine: AVAudioEngine?
+        var error: (any Error)?
+        init(_ start: () throws -> AVAudioEngine) { do { engine = try start() } catch { self.error = error } }
+        func discard() {
+            engine?.stop()
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     func shutDown() {
+        visit += 1
         isMonitoring = false; isTuning = false; isRecording = false
         tearDown()
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        // Sound that is still starting switches itself off when it's done.
+        if starting == nil { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
     }
 
     private func tearDown() {
@@ -86,32 +139,44 @@ final class AudioController {
         recorder.clearRecent()
     }
 
-    private func configureSession() throws {
+    private struct SessionSetup: Sendable { var rawMic: Bool, isMonitoring: Bool, input: String? }
+    private var sessionSetup: SessionSetup { SessionSetup(rawMic: rawMic, isMonitoring: isMonitoring, input: defaults.string(forKey: "input")) }
+
+    private nonisolated static func configureSession(_ setup: SessionSetup) throws {
+        let session = AVAudioSession.sharedInstance()
         // Without the "hands-free" Bluetooth option, AirPods stay in high quality and the phone's own mic is used.
-        try session.setCategory(.playAndRecord, mode: rawMic ? .measurement : .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+        try session.setCategory(.playAndRecord, mode: setup.rawMic ? .measurement : .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
         try session.setPreferredSampleRate(studioSampleRate)
-        try session.setPreferredIOBufferDuration(isMonitoring ? 0.0027 : 0.008)
+        try session.setPreferredIOBufferDuration(setup.isMonitoring ? 0.0027 : 0.008)
         try session.setActive(true)
-        try? chooseInput()
+        // The phone's own mic, unless the user picked something else that is still plugged in.
+        let available = session.availableInputs ?? []
+        let port = available.first { $0.uid == setup.input } ?? available.first { $0.portType == .builtInMic }
+        if let port, session.currentRoute.inputs.first?.uid != port.uid { try? session.setPreferredInput(port) }
     }
 
-    /// The phone's own mic, unless the user picked something else that is still plugged in.
-    private func chooseInput() throws {
-        let available = session.availableInputs ?? []
-        let wanted = defaults.string(forKey: "input")
-        let port = available.first { $0.uid == wanted } ?? available.first { $0.portType == .builtInMic }
-        if let port, session.currentRoute.inputs.first?.uid != port.uid { try session.setPreferredInput(port) }
+    private nonisolated static func makeEngine(_ renderer: Renderer) -> AVAudioEngine {
+        let engine = AVAudioEngine()
+        let source = makeSource(renderer)
+        engine.attach(source)
+        engine.connect(source, to: engine.mainMixerNode, format: AVAudioFormat(standardFormatWithSampleRate: studioSampleRate, channels: 2))
+        return engine
+    }
+
+    private nonisolated static func startPlayback(_ renderer: Renderer, _ setup: SessionSetup) throws -> AVAudioEngine {
+        try configureSession(setup)
+        let engine = makeEngine(renderer)
+        engine.prepare()
+        try engine.start()
+        return engine
     }
 
     private func rebuild() throws {
         tearDown()
         let wantsMic = needsMic
         do {
-            try configureSession()
-            let engine = AVAudioEngine()
-            let source = Self.makeSource(renderer)
-            engine.attach(source)
-            engine.connect(source, to: engine.mainMixerNode, format: Self.songFormat)
+            try Self.configureSession(sessionSetup)
+            let engine = Self.makeEngine(renderer)
             if wantsMic {
                 let format = engine.inputNode.outputFormat(forBus: 0)
                 guard format.sampleRate > 0, format.channelCount > 0 else { throw AudioProblem.noInput }
@@ -142,8 +207,6 @@ final class AudioController {
     private func rebuildIfMicIsOn() {
         if engineHasMic, !isRecording { try? rebuild() }
     }
-
-    private static let songFormat = AVAudioFormat(standardFormatWithSampleRate: studioSampleRate, channels: 2)!
 
     // These two closures run off the main thread, so they are built outside the main actor.
     private nonisolated static func makeSource(_ renderer: Renderer) -> AVAudioSourceNode {
@@ -180,14 +243,14 @@ final class AudioController {
         if on { try await askForMic() }
         guard !on || output.allowsMonitoring else { return }
         isMonitoring = on
-        do { try start() } catch { isMonitoring = false; throw error }
+        do { try await prepare() } catch { isMonitoring = false; throw error }
     }
 
     func setTuning(_ on: Bool) async throws {
         guard on != isTuning else { return }
         if on { try await askForMic() }
         isTuning = on
-        do { try start() } catch { isTuning = false; throw error }
+        do { try await prepare() } catch { isTuning = false; throw error }
     }
 
     /// Everything between a note leaving the app, reaching your ears, and your response getting back in.
@@ -198,7 +261,7 @@ final class AudioController {
         try await askForMic()
         isRecording = true
         do {
-            try start()
+            try await prepare()
             guard let engine, engineHasMic else { throw AudioProblem.noInput }
             let format = engine.inputNode.outputFormat(forBus: 0)
             try recorder.begin(url: url, sampleRate: format.sampleRate, channels: format.channelCount > 1 ? channels : .first)
@@ -243,7 +306,7 @@ final class AudioController {
         renderer.stop(at: 0)
         let reported = session.outputLatency + session.inputLatency
         let recorded = try finishRecording()
-        try? start()
+        try? await prepare()
         guard let recorded, let anchor, anchor.hostSeconds > asked else { throw AudioProblem.testNotHeard }
         let timing = RecordingTiming(firstSampleHost: recorded.firstSampleHost, anchor: anchor, latency: reported)
         let result = try await Task.detached { () -> Calibration.Result? in
