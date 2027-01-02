@@ -290,6 +290,12 @@ private func strum(_ i: Int) -> Float {
         #expect(try length([Effect(.echo, ["repeats": 1.1, "mix": 0.5])]) < 15)
     }
 
+    @Test func songStartsAtItsOwnVolume() {
+        var (p, s) = song([], seconds: 1) { _ in 0.5 }
+        p.masterVolume = 0.5
+        #expect(play(p, s, frames: 4096).l[100...].allSatisfy { abs($0 - 0.25) < 0.0001 })
+    }
+
     @Test func doublesShareTheirSound() throws {
         var (p, _) = song([Effect(.fuzz, ["fuzz": 0.9])], sound: strum)
         let id = p.tracks[0].clips[0].id
