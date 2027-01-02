@@ -280,7 +280,7 @@ struct ExportPanel: View {
     var body: some View {
         SidePanel(title: "Export song", onClose: onClose) {
             VStack(spacing: 0) {
-                PanelRow(title: "Length") { Text(clock(model.project.end)).monospacedDigit().foregroundStyle(Theme.secondary) }
+                PanelRow(title: "Length") { Text(clock(Int64(Double(model.project.end) / model.project.rate))).monospacedDigit().foregroundStyle(Theme.secondary) }
                 PanelRow(title: "Format") { Text("WAV, 24-bit, 48 kHz").foregroundStyle(Theme.secondary) }
                 if let problem {
                     Text(problem).foregroundStyle(Theme.red).panelNote()

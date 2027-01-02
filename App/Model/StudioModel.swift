@@ -145,12 +145,15 @@ final class StudioModel {
     }
 
     private func apply(_ new: Project) {
+        let leavesNormalSpeed = project.semitones == 0 && new.semitones != 0
         project = new
         project.modified = Date()
         canUndo = history.canUndo; canRedo = history.canRedo
         if project.clip(selectedClip) == nil { selectedClip = nil }
         if project.trackIndex(selectedTrack) == nil { selectedTrack = project.tracks.first?.id }
         pushToEngine()
+        // The engine only bends the speed of playback that started out that way, so start it again from here.
+        if leavesNormalSpeed, transport == .playing { seek(to: playhead) }
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(0.6))
@@ -275,10 +278,7 @@ final class StudioModel {
     /// Speeds up or slows down the whole song, like the speed knob on a tape machine.
     func setSongSpeed(_ semitones: Double) {
         guard transport != .recording else { return }
-        let wasNormal = project.semitones == 0
         edit("song speed") { $0.semitones = Varispeed.clamp(semitones) }
-        // The engine only slows tape that started out that way, so start it again from here.
-        if transport == .playing, wasNormal, project.semitones != 0 { seek(to: playhead) }
     }
 
     func snapped(_ frame: Int64) -> Int64 { project.tempo.snapped(frame, to: snap) }
