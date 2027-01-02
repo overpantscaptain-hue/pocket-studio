@@ -1,18 +1,42 @@
 import StudioCore
 import SwiftUI
 
-enum ClipPart { case body, start, end, fadeIn, fadeOut }
+enum ClipPart {
+    case body, start, end, fadeIn, fadeOut
 
-/// What you can grab on the selected clip: the clip itself, its two ends, and a dot for each fade.
-/// It sits inside the scrolling timeline, so touches anywhere else still scroll.
+    /// How far outside the clip its ends can still be grabbed.
+    static let reach: CGFloat = 12
+
+    /// Where the fade dots sit, measured from the clip's left edge. Short clips have no room for them.
+    static func dots(width: CGFloat, fadeIn: CGFloat, fadeOut: CGFloat) -> (fadeIn: CGFloat, fadeOut: CGFloat)? {
+        guard width >= 64 else { return nil }
+        return (min(max(fadeIn, 9), width - 9), width - min(max(fadeOut, 9), width - 9))
+    }
+
+    /// What a finger landing here means to grab. The point is measured from the clip's top left corner.
+    init(at point: CGPoint, width: CGFloat, fadeIn: CGFloat, fadeOut: CGFloat) {
+        if point.y < 24, let dots = Self.dots(width: width, fadeIn: fadeIn, fadeOut: fadeOut) {
+            let a = abs(point.x - dots.fadeIn), b = abs(point.x - dots.fadeOut)
+            if min(a, b) <= 17 { self = a <= b ? .fadeIn : .fadeOut; return }
+        }
+        // Short clips keep enough of a middle to hold.
+        let inside = min(16, width / 4)
+        self = point.x < inside ? .start : point.x > width - inside ? .end : .body
+    }
+}
+
+/// The selected clip's handles. One touch area covers the clip and a little past each end;
+/// touches anywhere else still scroll the song. Everything drawn on top is only for show.
 struct ClipHandles: View {
     var clip: Clip
     var pointsPerSecond: CGFloat
     var height: CGFloat
     var active: ClipPart?
-    var onTap: (_ x: CGFloat) -> Void
-    var onBegin: (ClipPart) -> Void
-    /// Distance from where the finger started, and where it is on the screen.
+    /// Distance from the clip's left edge.
+    var onTap: (CGFloat) -> Void
+    /// Where the finger went down on the screen.
+    var onBegin: (CGPoint) -> Void
+    /// Distance from there, and where the finger is now.
     var onMove: (CGSize, CGPoint) -> Void
     var onEnd: () -> Void
     /// VoiceOver's up and down.
@@ -21,68 +45,56 @@ struct ClipHandles: View {
     private func points(_ frames: Int64) -> CGFloat { CGFloat(seconds(frames: frames)) * pointsPerSecond }
 
     var body: some View {
-        let width = max(points(clip.length), 3)
-        // Short clips keep enough of a middle to hold.
-        let inside = min(14, width / 4)
+        let width = max(points(clip.length), 3), reach = ClipPart.reach
         ZStack(alignment: .topLeading) {
-            Color.clear.frame(width: width, height: height)
+            Color.clear.frame(width: width + reach * 2, height: height)
                 .contentShape(Rectangle())
-                .gesture(SpatialTapGesture().onEnded { onTap($0.location.x) })
-                .gesture(drag(.body))
+                .gesture(SpatialTapGesture().onEnded { onTap($0.location.x - reach) })
+                .gesture(ClipDrag(onBegin: onBegin, onMove: onMove, onEnd: onEnd))
                 .accessibilityElement()
                 .accessibilityLabel("Clip \(clip.name)")
                 .accessibilityAdjustableAction { onStep(.body, $0 == .increment ? 1 : -1) }
-            end(.start, "Clip start", hit: 12 + inside, x: -12, barX: 14)
-            end(.end, "Clip end", hit: 12 + inside, x: width - inside, barX: inside - 6)
-            if width >= 64 {
-                dot(.fadeIn, "Fade in", x: min(max(points(clip.fadeIn), 9), width - 9), length: clip.fadeIn)
-                dot(.fadeOut, "Fade out", x: width - min(max(points(clip.fadeOut), 9), width - 9), length: clip.fadeOut)
+            Group {
+                edge(.start, "Clip start", at: clip.start).offset(x: reach + 1, y: 18)
+                edge(.end, "Clip end", at: clip.end).offset(x: reach + width - 15, y: 18)
+                if let dots = ClipPart.dots(width: width, fadeIn: points(clip.fadeIn), fadeOut: points(clip.fadeOut)) {
+                    dot(.fadeIn, "Fade in", length: clip.fadeIn).offset(x: reach + dots.fadeIn - 10, y: -1)
+                    dot(.fadeOut, "Fade out", length: clip.fadeOut).offset(x: reach + dots.fadeOut - 10, y: -1)
+                }
             }
+            .allowsHitTesting(false)
         }
     }
 
-    private func drag(_ part: ClipPart) -> ClipDrag {
-        ClipDrag(onBegin: { onBegin(part) }, onMove: onMove, onEnd: onEnd)
-    }
-
-    private func end(_ part: ClipPart, _ name: String, hit: CGFloat, x: CGFloat, barX: CGFloat) -> some View {
+    private func edge(_ part: ClipPart, _ name: String, at frame: Int64) -> some View {
         Capsule().fill(.white)
             .frame(width: 4, height: active == part ? 30 : 24)
             .shadow(color: .black.opacity(0.5), radius: 1.5)
-            .offset(x: barX)
-            .frame(width: hit, height: height - 20, alignment: .leading)
-            .contentShape(Rectangle())
-            .gesture(drag(part))
-            .offset(x: x, y: 20)
+            .padding(.horizontal, 2)
+            .frame(width: 14, height: height - 18, alignment: part == .start ? .leading : .trailing)
             .accessibilityElement()
             .accessibilityLabel(name)
-            .accessibilityValue(clock(part == .start ? clip.start : clip.end, tenths: true))
+            .accessibilityValue(clock(frame, tenths: true))
             .accessibilityAdjustableAction { onStep(part, $0 == .increment ? 1 : -1) }
     }
 
-    private func dot(_ part: ClipPart, _ name: String, x: CGFloat, length: Int64) -> some View {
-        Circle().fill(.white)
+    private func dot(_ part: ClipPart, _ name: String, length: Int64) -> some View {
+        let long = seconds(frames: length).formatted(.number.precision(.fractionLength(2)))
+        return Circle().fill(.white)
             .overlay(Circle().strokeBorder(.black.opacity(0.35), lineWidth: 1))
             .frame(width: active == part ? 13 : 10, height: active == part ? 13 : 10)
-            .frame(width: 30, height: 22)
-            .contentShape(Rectangle())
-            .gesture(drag(part))
-            .overlay(alignment: .bottom) {
-                if active == part {
-                    ValueTag(text: seconds(frames: length).formatted(.number.precision(.fractionLength(2))) + " s").offset(y: 42)
-                }
-            }
-            .offset(x: x - 15, y: -2)
+            .frame(width: 20, height: 20)
+            .overlay(alignment: .bottom) { if active == part { ValueTag(text: long + " s").offset(y: 42) } }
             .accessibilityElement()
             .accessibilityLabel(name)
-            .accessibilityValue("\(seconds(frames: length).formatted(.number.precision(.fractionLength(2)))) seconds")
+            .accessibilityValue("\(long) seconds")
             .accessibilityAdjustableAction { onStep(part, $0 == .increment ? 1 : -1) }
     }
 }
 
 /// Dragging part of a clip. Like `ControlDrag`, but it always follows the finger exactly.
 struct ClipDrag: UIGestureRecognizerRepresentable {
-    var onBegin: () -> Void
+    var onBegin: (CGPoint) -> Void
     var onMove: (CGSize, CGPoint) -> Void
     var onEnd: () -> Void
 
@@ -94,7 +106,7 @@ struct ClipDrag: UIGestureRecognizerRepresentable {
 
     func handleUIGestureRecognizerAction(_ recognizer: ControlDrag.Recognizer, context: Context) {
         switch recognizer.state {
-        case .began: onBegin()
+        case .began: onBegin(recognizer.start)
         case .changed: onMove(recognizer.total, recognizer.place)
         case .ended, .cancelled: onEnd()
         default: break

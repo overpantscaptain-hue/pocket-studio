@@ -259,6 +259,8 @@ private struct ClipDock: View {
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        // Tools fade out at the edge, which shows there are more to scroll to.
+        .mask { HStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 26) } }
     }
 
     private func speed(_ clip: Clip) -> some View {

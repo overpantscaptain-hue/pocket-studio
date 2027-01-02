@@ -35,6 +35,8 @@ struct ControlDrag: UIGestureRecognizerRepresentable {
         /// Exact distance since the drag took hold, and where the finger is now.
         private(set) var total = CGSize.zero
         private(set) var place = CGPoint.zero
+        /// Where it first touched.
+        private(set) var start = CGPoint.zero
         private var last = CGPoint.zero
         private var lastTime: TimeInterval = 0
         private var speed: CGFloat = 0
@@ -44,7 +46,7 @@ struct ControlDrag: UIGestureRecognizerRepresentable {
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
             guard finger == nil, let touch = touches.first else { touches.forEach { ignore($0, for: event) }; return }
             finger = touch
-            last = touch.location(in: nil); lastTime = touch.timestamp; speed = 0
+            last = touch.location(in: nil); start = last; lastTime = touch.timestamp; speed = 0
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {

@@ -182,7 +182,10 @@ struct SongTimeline: View {
             let clip = model.project.tracks[at.track].clips[at.clip]
             ClipHandles(clip: clip, pointsPerSecond: pointsPerSecond, height: laneHeight - 4, active: grab?.part) { x in
                 model.seek(to: model.snapped(clip.start + frames(seconds: Double(x / pointsPerSecond))))
-            } onBegin: { part in
+            } onBegin: { touch in
+                let width = { (length: Int64) in CGFloat(seconds(frames: length)) * pointsPerSecond }
+                let inClip = CGPoint(x: touch.x - lanesFrame.minX - scale.x(clip.start), y: touch.y - lanesFrame.minY - CGFloat(at.track) * laneHeight - 1.5)
+                let part = ClipPart(at: inClip, width: width(clip.length), fadeIn: width(clip.fadeIn), fadeOut: width(clip.fadeOut))
                 grab = Grab(part: part, clip: clip, row: at.track, scrollX: scrollX)
                 model.beginClipDrag()
                 if part != .fadeIn, part != .fadeOut { scrollAtEdges() }
@@ -195,7 +198,7 @@ struct SongTimeline: View {
             } onStep: { part, way in
                 model.edit("step \(clip.id)") { change(&$0, clip, part, by: way * frames(seconds: part == .body ? 0.5 : 0.1), row: nil, snap: .off) }
             }
-            .offset(x: leadIn + CGFloat(seconds(frames: clip.start)) * pointsPerSecond, y: CGFloat(at.track) * laneHeight + 1.5)
+            .offset(x: leadIn + CGFloat(seconds(frames: clip.start)) * pointsPerSecond - ClipPart.reach, y: CGFloat(at.track) * laneHeight + 1.5)
         }
     }
 
@@ -611,7 +614,7 @@ private struct TrackHeader: View {
                 Text(track.name).font(.system(size: 9, weight: .medium)).foregroundStyle(isSelected ? Theme.text : Theme.secondary)
                     .lineLimit(1).truncationMode(.tail)
             }
-            .padding(.leading, 4)
+            .padding(.leading, 4).padding(.trailing, 3)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topTrailing) {
                 if isSelected { Circle().fill(Theme.red).frame(width: 6, height: 6).padding(.top, 6).padding(.trailing, 3) }

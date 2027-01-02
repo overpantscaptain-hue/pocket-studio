@@ -173,7 +173,13 @@ final class WalkthroughTests: XCTestCase {
         let long = clipInfo
         drag("Clip end", by: -80)
         XCTAssertNotEqual(clipInfo, long, "Trimming should shorten the clip")
+        let fadeOut = app.descendants(matching: .any)["Fade out"].firstMatch
+        let noFadeOut = fadeOut.value as? String
         drag("Fade out", by: -60)
+        XCTAssertNotEqual(fadeOut.value as? String, noFadeOut)
+        let trimmed = clipInfo
+        drag("Clip start", by: 70)
+        XCTAssertNotEqual(clipInfo, trimmed, "Trimming the front should move the start")
         snap("15 fades")
         tap("Clip volume"); sleep(1); snap("16 clip volume"); tap("Back to clip tools")
         let original = clipInfo
@@ -182,6 +188,7 @@ final class WalkthroughTests: XCTestCase {
         snap("17 duplicate")
         // Down one track.
         drag("Clip Vocal", by: 0, 63)
+        XCTAssertTrue(app.buttons["Record to Vocal double"].firstMatch.isSelected, "It should land on the next track")
         snap("18 moved down")
         tap("Snap"); sleep(1); snap("19 snap")
     }
