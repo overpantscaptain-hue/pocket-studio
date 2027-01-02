@@ -6,6 +6,8 @@ public struct Peak: Equatable, Sendable {
     /// Average loudness, drawn brighter inside the peaks.
     public var rms: Float
     public static let silence = Peak(low: 0, high: 0)
+    /// Reached full scale, where a recording flattens out and distorts.
+    public var isClipped: Bool { high >= 0.999 || low <= -0.999 }
     public init(low: Float, high: Float, rms: Float = 0) { self.low = low; self.high = high; self.rms = rms }
 }
 

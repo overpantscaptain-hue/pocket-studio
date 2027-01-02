@@ -1,7 +1,9 @@
 import StudioCore
 import SwiftUI
 
-private let headerWidth: CGFloat = 200
+/// The track panel shows icons only, or every control when it's swiped open.
+private let railWidth: CGFloat = 60
+private let controlsWidth: CGFloat = 200
 private let laneHeight: CGFloat = 63
 private let newTrackHeight: CGFloat = 44
 private let rulerHeight: CGFloat = 25
@@ -21,6 +23,12 @@ struct SongTimeline: View {
     @State private var viewHeight: CGFloat = 300
     /// Rows outside this range aren't drawn.
     @State private var visibleRows = 0..<8
+    @AppStorage("showsTrackControls") private var showsControls = false
+    /// How far a swipe has moved the panel's edge so far.
+    @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.25))) private var swipe: CGFloat = 0
+
+    private var panelWidth: CGFloat { min(max((showsControls ? controlsWidth : railWidth) + swipe, railWidth), controlsWidth) }
+    private var isOpen: Bool { panelWidth > (railWidth + controlsWidth) / 2 }
 
     private var scale: TimelineScale { TimelineScale(pointsPerSecond: pointsPerSecond, scrollX: scrollX) }
 
@@ -33,21 +41,28 @@ struct SongTimeline: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    Text("\(model.project.tracks.count) track\(model.project.tracks.count == 1 ? "" : "s")")
-                        .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.secondary)
-                    Spacer()
+                    if isOpen {
+                        Text(model.project.name).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.secondary)
+                            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
+                    }
                     Menu {
                         Button("New track", systemImage: "plus", action: model.addTrack)
                         Button("Import audio", systemImage: "square.and.arrow.down", action: onImport)
                     } label: {
                         Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                            .frame(width: 44, height: rulerHeight).contentShape(Rectangle())
+                            .frame(width: 30, height: rulerHeight).contentShape(Rectangle())
                     }
                     .accessibilityLabel("Add track")
                     .disabled(model.transport == .recording)
+                    Button { setControls(!showsControls) } label: {
+                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.secondary)
+                            .rotationEffect(.degrees(isOpen ? 180 : 0))
+                            .frame(width: 30, height: rulerHeight).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(showsControls ? "Hide track controls" : "Show track controls")
                 }
-                .padding(.leading, 12)
-                .frame(width: headerWidth, height: rulerHeight)
+                .frame(width: panelWidth, height: rulerHeight)
                 .background(Theme.surface, ignoresSafeAreaEdges: .leading)
                 .overlay(alignment: .bottom) { Rectangle().fill(.black).frame(height: 1).ignoresSafeArea(edges: .leading) }
                 Ruler(model: model, scale: scale)
@@ -55,19 +70,28 @@ struct SongTimeline: View {
             ScrollView(.vertical) {
                 HStack(alignment: .top, spacing: 0) {
                     VStack(spacing: 0) {
-                        ForEach(model.project.tracks) { track in TrackHeader(model: model, track: track) }
+                        ForEach(model.project.tracks) { track in TrackHeader(model: model, track: track, isOpen: isOpen, width: panelWidth) }
                         if model.project.canAddTrack {
                             Button(action: model.addTrack) {
-                                Label("New track", systemImage: "plus").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
-                                    .padding(.leading, 12).frame(maxWidth: .infinity, minHeight: newTrackHeight, alignment: .leading).contentShape(Rectangle())
+                                HStack(spacing: 8) {
+                                    Image(systemName: "plus")
+                                    if isOpen { Text("New track") }
+                                }
+                                .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
+                                .padding(.leading, isOpen ? 12 : 0)
+                                .frame(maxWidth: .infinity, minHeight: newTrackHeight, alignment: isOpen ? .leading : .center).contentShape(Rectangle())
                             }
+                            .accessibilityLabel("New track")
                             .buttonStyle(.plain).disabled(model.transport == .recording)
                         }
                         Spacer(minLength: 0)
                     }
-                    .frame(width: headerWidth)
+                    .frame(width: panelWidth)
                     .frame(minHeight: lanesHeight, alignment: .top)
                     .background(Theme.surface, ignoresSafeAreaEdges: .leading)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(panelSwipe)
+                    .zIndex(1)
                     lanes
                 }
             }
@@ -80,6 +104,26 @@ struct SongTimeline: View {
         }
         .background(PlayheadWatcher(model: model, onMove: follow))
     }
+
+    /// Swipe the track panel right to open it, left to tuck it away.
+    private var panelSwipe: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .updating($swipe) { value, swipe, _ in if isPanelSwipe(value) { swipe = value.translation.width } }
+            .onEnded { value in
+                guard isPanelSwipe(value) else { return }
+                let travel = value.predictedEndTranslation.width
+                if abs(travel) > 40 { setControls(travel > 0) }
+            }
+    }
+
+    private func isPanelSwipe(_ value: DragGesture.Value) -> Bool {
+        // The open panel's lower half holds the faders and pan knobs, which are dragged sideways too.
+        if showsControls, Int(value.startLocation.y / laneHeight) < model.project.tracks.count,
+           value.startLocation.y.truncatingRemainder(dividingBy: laneHeight) > laneHeight / 2 - 2 { return false }
+        return abs(value.translation.width) > abs(value.translation.height)
+    }
+
+    private func setControls(_ shown: Bool) { withAnimation(.snappy(duration: 0.25)) { showsControls = shown } }
 
     /// The grid always fills the screen, even with one track.
     private var lanesHeight: CGFloat { max(CGFloat(model.project.tracks.count) * laneHeight + newTrackHeight, viewHeight) }
@@ -282,9 +326,9 @@ private struct LaneCanvas: View {
                     context.fill(Path(CGRect(x: 0, y: top, width: size.width, height: laneHeight)), with: .color(.white.opacity(0.025)))
                 }
                 context.fill(Path(CGRect(x: 0, y: top + laneHeight - 1, width: size.width, height: 1)), with: .color(.black))
-                let color = project.isAudible(track) ? Theme.track(track.color) : Theme.silenced
+                let colors = Theme.clip(track.color, isAudible: project.isAudible(track))
                 for clip in track.clips {
-                    draw(clip, waveforms[clip.file], color: color, isSelected: clip.id == selected, top: top, size: size, in: context)
+                    draw(clip, waveforms[clip.file], colors: colors, isSelected: clip.id == selected, top: top, size: size, in: context)
                 }
                 if let live, live.track == track.id { draw(live, top: top, size: size, in: context) }
             }
@@ -306,27 +350,31 @@ private struct LaneCanvas: View {
         }
     }
 
-    private func draw(_ clip: Clip, _ waveform: Waveform?, color: Color, isSelected: Bool, top: CGFloat, size: CGSize, in context: GraphicsContext) {
+    private func draw(_ clip: Clip, _ waveform: Waveform?, colors: ClipColors, isSelected: Bool, top: CGFloat, size: CGSize, in context: GraphicsContext) {
         let a = scale.x(clip.start), b = scale.x(clip.end)
         guard b > 0, a < size.width else { return }
         let box = CGRect(x: a, y: top + 1.5, width: max(b - a, 3), height: laneHeight - 4)
-        let shape = Path(roundedRect: box, cornerRadius: 4)
+        let shape = Path(roundedRect: box, cornerRadius: 5)
         let strip: CGFloat = 13
+        let mid = box.minY + strip + (box.height - strip) / 2, half = (box.height - strip) / 2 - 2
         var inner = context
         inner.clip(to: shape)
-        inner.fill(Path(box), with: .color(Theme.background))
-        inner.fill(Path(box), with: .color(color.opacity(isSelected ? 0.34 : 0.25)))
-        inner.fill(Path(CGRect(x: box.minX, y: box.minY, width: box.width, height: strip)), with: .color(color.opacity(isSelected ? 0.95 : 0.5)))
-        inner.draw(Text(clip.name).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(isSelected ? Theme.background : Theme.text),
-                   at: CGPoint(x: max(box.minX, 0) + 6, y: box.minY + strip / 2), anchor: .leading)
+        inner.fill(Path(box), with: .color(isSelected ? colors.selectedBody : colors.body))
+        // Half-level guides and a center line, so loudness can be judged by eye.
+        for y in [mid - half / 2, mid + half / 2] {
+            inner.fill(Path(CGRect(x: box.minX, y: y, width: box.width, height: 0.5)), with: .color(.black.opacity(0.18)))
+        }
+        inner.fill(Path(CGRect(x: box.minX, y: mid - 0.25, width: box.width, height: 0.5)), with: .color((isSelected ? .white : colors.wave).opacity(0.5)))
         if let waveform {
-            drawWave(from: max(0, box.minX), to: min(size.width, box.maxX), mid: box.minY + strip + (box.height - strip) / 2, half: (box.height - strip) / 2 - 2,
-                     color: color, in: inner) { x in
+            drawWave(from: max(0, box.minX), to: min(size.width, box.maxX), mid: mid, half: half, wave: isSelected ? .white.opacity(0.7) : colors.wave.opacity(0.75),
+                     loud: isSelected ? .white : colors.loud, marksClipping: clip.isTake, in: inner) { x in
                 let f = Double(scale.frame(x) - clip.start + clip.sourceOffset)
                 return waveform.peak(from: f, to: f + scale.framesPerPoint * 0.5)
             }
         }
-        context.stroke(Path(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 3.5), with: .color(isSelected ? .white : .black.opacity(0.45)), lineWidth: isSelected ? 1.5 : 1)
+        inner.draw(Text(clip.name).font(.system(size: 10, weight: .semibold)).foregroundStyle(isSelected ? .white : colors.loud),
+                   at: CGPoint(x: max(box.minX, 0) + 7, y: box.minY + strip / 2 + 1), anchor: .leading)
+        context.stroke(Path(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4.5), with: .color(isSelected ? .white.opacity(0.9) : .black.opacity(0.35)), lineWidth: 1)
     }
 
     private func draw(_ take: StudioModel.LiveTake, top: CGFloat, size: CGSize, in context: GraphicsContext) {
@@ -337,16 +385,18 @@ private struct LaneCanvas: View {
         let box = CGRect(x: a, y: top + 1.5, width: b - a, height: laneHeight - 4)
         context.fill(Path(roundedRect: box, cornerRadius: 4), with: .color(Theme.red.opacity(0.22)))
         let stretch = Double(Waveform.baseBin) / take.framesPerPeak
-        drawWave(from: max(0, a), to: min(size.width, b), mid: box.midY, half: box.height / 2 - 3, color: Theme.red, in: context) { x in
+        drawWave(from: max(0, a), to: min(size.width, b), mid: box.midY, half: box.height / 2 - 3, wave: Theme.red.opacity(0.62), loud: Theme.red, marksClipping: true, in: context) { x in
             let f = Double(scale.frame(x) - fileStart) * stretch
             return take.waveform.peak(from: f, to: f + scale.framesPerPoint * stretch * 0.5)
         }
     }
 
     /// Peaks in a softer shade with the average loudness solid inside them.
-    private func drawWave(from: CGFloat, to: CGFloat, mid: CGFloat, half: CGFloat, color: Color, in context: GraphicsContext, peak: (CGFloat) -> Peak) {
+    private func drawWave(from: CGFloat, to: CGFloat, mid: CGFloat, half: CGFloat, wave: Color, loud: Color, marksClipping: Bool,
+                          in context: GraphicsContext, peak: (CGFloat) -> Peak) {
         guard to > from else { return }
         let step: CGFloat = 0.5
+        var clipped = Path()
         var top: [CGPoint] = [], bottom: [CGPoint] = [], innerTop: [CGPoint] = [], innerBottom: [CGPoint] = []
         // Columns stay on a fixed grid in the song, so the shape doesn't shimmer while scrolling.
         var x = ((from + scale.scrollX) / step).rounded(.down) * step - scale.scrollX
@@ -354,6 +404,7 @@ private struct LaneCanvas: View {
             let p = peak(x)
             let high = CGFloat(min(p.high, 1)) * half, low = CGFloat(max(p.low, -1)) * half, rms = CGFloat(min(p.rms, 1)) * half
             top.append(CGPoint(x: x, y: mid - high - 0.35)); bottom.append(CGPoint(x: x, y: mid - low + 0.35))
+            if marksClipping, p.isClipped { clipped.addRect(CGRect(x: x - 0.25, y: mid - half, width: 1, height: half * 2)) }
             innerTop.append(CGPoint(x: x, y: mid - min(rms, high))); innerBottom.append(CGPoint(x: x, y: mid + min(rms, -low)))
             x += step
         }
@@ -361,14 +412,18 @@ private struct LaneCanvas: View {
         shape.addLines(top + bottom.reversed()); shape.closeSubpath()
         var body = Path()
         body.addLines(innerTop + innerBottom.reversed()); body.closeSubpath()
-        context.fill(shape, with: .color(color.opacity(0.62)))
-        context.fill(body, with: .color(color))
+        context.fill(shape, with: .color(wave))
+        context.fill(body, with: .color(loud))
+        // Where a take was recorded too loud.
+        if !clipped.isEmpty { context.fill(clipped, with: .color(Color(hex: 0xFF4B4B))) }
     }
 }
 
 private struct TrackHeader: View {
     var model: StudioModel
     var track: Track
+    var isOpen: Bool
+    var width: CGFloat
     @State private var isRenaming = false
     @State private var isDeleting = false
     @State private var name = ""
@@ -377,6 +432,79 @@ private struct TrackHeader: View {
     private var isRecording: Bool { model.transport == .recording }
 
     var body: some View {
+        Group {
+            if isOpen { controls.frame(width: controlsWidth) } else { summary }
+        }
+        .frame(width: width, height: laneHeight - 1, alignment: .leading)
+        .background(isSelected ? Theme.raised : Theme.surface, ignoresSafeAreaEdges: .leading)
+        .padding(.bottom, 1)
+        .background(Color.black, ignoresSafeAreaEdges: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: select)
+        .alert("Rename track", isPresented: $isRenaming) {
+            TextField("Name", text: $name)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") {
+                let new = name.trimmingCharacters(in: .whitespaces)
+                if !new.isEmpty { change { $0.name = new } }
+            }
+        }
+        .confirmationDialog("Delete “\(track.name)”? You can undo this.", isPresented: $isDeleting, titleVisibility: .visible) {
+            Button("Delete track", role: .destructive) { model.deleteTrack(track.id) }
+        }
+    }
+
+    private func select() { if !isRecording { model.selectedTrack = track.id } }
+
+    private func change(_ edit: @escaping (inout Track) -> Void) {
+        model.edit { p in if let t = p.trackIndex(track.id) { edit(&p.tracks[t]) } }
+    }
+
+    /// Icons only: tap to pick the track, hold for its options.
+    private var summary: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 4) {
+                Image(systemName: TrackIcon(track).symbol).font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(model.project.isAudible(track) ? Theme.track(track.color) : Theme.silenced)
+                    .frame(height: 24)
+                Text(track.name).font(.system(size: 9, weight: .medium)).foregroundStyle(isSelected ? Theme.text : Theme.secondary)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+            .padding(.leading, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topTrailing) {
+                if isSelected { Circle().fill(Theme.red).frame(width: 6, height: 6).padding(.top, 6).padding(.trailing, 3) }
+            }
+            .overlay(alignment: .topLeading) {
+                HStack(spacing: 2) {
+                    if track.isMuted { badge("M", Theme.blue) }
+                    if track.isSoloed { badge("S", Theme.yellow) }
+                }
+                .padding(.top, 4).padding(.leading, 2)
+            }
+            TrackMeter(model: model, track: track.id).frame(width: 5).padding(.vertical, 5).padding(.trailing, 3)
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            if !isRecording {
+                Button(track.isMuted ? "Unmute" : "Mute", systemImage: "speaker.slash") { change { $0.isMuted.toggle() } }
+                Button(track.isSoloed ? "Turn off solo" : "Solo", systemImage: "headphones") { change { $0.isSoloed.toggle() } }
+                options
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Record to \(track.name)")
+        .accessibilityValue([track.isMuted ? "Muted" : nil, track.isSoloed ? "Soloed" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(.default, select)
+    }
+
+    private func badge(_ letter: String, _ color: Color) -> some View {
+        Text(letter).font(.system(size: 8, weight: .heavy)).foregroundStyle(Theme.background)
+            .frame(width: 12, height: 11).background(color, in: .rect(cornerRadius: 2.5))
+    }
+
+    private var controls: some View {
         HStack(spacing: 0) {
             Rectangle().fill(Theme.track(track.color)).frame(width: 3)
             VStack(spacing: 0) {
@@ -407,29 +535,11 @@ private struct TrackHeader: View {
             .padding(.leading, 9).padding(.trailing, 5)
             TrackMeter(model: model, track: track.id).frame(width: 7).padding(.vertical, 5).padding(.trailing, 4)
         }
-        .frame(height: laneHeight - 1)
-        .background(isSelected ? Theme.raised : Theme.surface, ignoresSafeAreaEdges: .leading)
-        .padding(.bottom, 1)
-        .background(Color.black, ignoresSafeAreaEdges: .leading)
-        .contentShape(Rectangle())
-        .onTapGesture { if !isRecording { model.selectedTrack = track.id } }
-        .alert("Rename track", isPresented: $isRenaming) {
-            TextField("Name", text: $name)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") {
-                let new = name.trimmingCharacters(in: .whitespaces)
-                if !new.isEmpty { model.edit { p in if let t = p.trackIndex(track.id) { p.tracks[t].name = new } } }
-            }
-        }
-        .confirmationDialog("Delete “\(track.name)”? You can undo this.", isPresented: $isDeleting, titleVisibility: .visible) {
-            Button("Delete track", role: .destructive) { model.deleteTrack(track.id) }
-        }
     }
 
     private var nameMenu: some View {
         Menu {
-            Button("Rename", systemImage: "pencil") { name = track.name; isRenaming = true }
-            Button("Delete track", systemImage: "trash", role: .destructive) { isDeleting = true }
+            options
         } label: {
             Text(track.name).font(.system(size: 13, weight: .medium)).foregroundStyle(model.project.isAudible(track) ? Theme.text : Theme.secondary)
                 .lineLimit(1).minimumScaleFactor(0.8)
@@ -437,6 +547,15 @@ private struct TrackHeader: View {
         }
         .disabled(isRecording)
         .accessibilityLabel("Options for \(track.name)")
+    }
+
+    @ViewBuilder private var options: some View {
+        Button("Rename", systemImage: "pencil") { name = track.name; isRenaming = true }
+        Picker("Change icon", systemImage: TrackIcon(track).symbol, selection: Binding(get: { TrackIcon(track) }, set: { new in change { $0.icon = new.rawValue } })) {
+            ForEach(TrackIcon.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol) }
+        }
+        .pickerStyle(.menu)
+        Button("Delete track", systemImage: "trash", role: .destructive) { isDeleting = true }
     }
 
     private func panLabel(_ pan: Float) -> String {

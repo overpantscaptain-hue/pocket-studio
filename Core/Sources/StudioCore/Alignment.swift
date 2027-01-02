@@ -38,7 +38,7 @@ public struct RecordingTiming: Equatable, Sendable {
         let finish = min(fileStart + recorded, end ?? .max)
         // Under 50 ms is an accidental tap, not a take.
         guard finish - begin >= frames(seconds: 0.05) else { return nil }
-        return Clip(name: name, file: file, start: begin, sourceOffset: begin - fileStart, length: finish - begin)
+        return Clip(name: name, file: file, start: begin, sourceOffset: begin - fileStart, length: finish - begin, isTake: true)
     }
 }
 

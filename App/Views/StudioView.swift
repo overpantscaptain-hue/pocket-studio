@@ -83,14 +83,17 @@ private struct TransportBar: View {
         HStack(spacing: 8) {
             HStack(spacing: 0) {
                 Button("Songs", systemImage: "chevron.left", action: onClose).buttonStyle(ToolbarIconStyle(width: 30))
-                Text(model.project.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                    .lineLimit(1).truncationMode(.tail).padding(.leading, 2)
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 Button("Undo", systemImage: "arrow.uturn.backward", action: model.undo).buttonStyle(ToolbarIconStyle()).disabled(!model.canUndo || isRecording)
                 Button("Redo", systemImage: "arrow.uturn.forward", action: model.redo).buttonStyle(ToolbarIconStyle()).disabled(!model.canRedo || isRecording)
             }
             transport
             PositionDisplay(model: model, isOpen: panel == .tempo) { onPanel(.tempo) }
+            // Left out on small phones, where there's no room for it.
+            ViewThatFits(in: .horizontal) {
+                MasterMeter(model: model).frame(minWidth: 70, idealWidth: 70, maxWidth: 150)
+                Color.clear.frame(width: 0, height: 1)
+            }
+            .frame(maxWidth: .infinity)
             HStack(spacing: 0) {
                 Button("Metronome", systemImage: "metronome", action: model.toggleMetronome).buttonStyle(ToolbarIconStyle(isOn: model.project.metronome))
                 Button("Headphones and mic", systemImage: model.audio.output == .speaker ? "speaker.wave.2" : "headphones") { onPanel(.sound) }
@@ -149,7 +152,6 @@ private struct PositionDisplay: View {
                 cell(tempo.bpm.formatted(.number.precision(.fractionLength(0...1))), "BPM", width: 42)
                 divider
                 cell(tempo.signature(atBar: at.bar).label, "SIG", width: 42)
-                Meter(level: model.masterLevel).frame(width: 7, height: 24).padding(.trailing, 6)
             }
             .frame(height: 32)
             .background(Theme.well, in: .rect(cornerRadius: 7))

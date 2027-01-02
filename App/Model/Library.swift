@@ -70,7 +70,7 @@ enum DemoSong {
                 guard let writer = try? WavWriter(url: folder.audioURL(file), channels: 1) else { continue }
                 try? writer.write(wave(part, seconds: length, seed: UInt64(i * 31 + Int(start) + 7)))
                 try? writer.close()
-                project.tracks[t].clips.append(Clip(name: part.name, file: file, start: frames(seconds: start), length: writer.frameCount))
+                project.tracks[t].clips.append(Clip(name: part.name, file: file, start: frames(seconds: start), length: writer.frameCount, isTake: true))
             }
         }
         try? store.save(project, in: folder)
@@ -85,6 +85,8 @@ enum DemoSong {
             if n % note == 0 { loudness = 0.35 + random() * 0.55 }
             let t = Double(n) / studioSampleRate, since = Double(n % note) / studioSampleRate
             let tone = sin(2 * .pi * part.pitch * t) * 0.6 + sin(2 * .pi * part.pitch * 3.01 * t) * 0.25
+            // One take is recorded too loud for a moment, to show the warning.
+            if part.name == "Acoustic L", (307_000..<309_000).contains(n) { return n % 2 == 0 ? 1 : -1 }
             return Float((tone * (1 - part.grit) + (random() * 2 - 1) * part.grit) * loudness * exp(-since * part.decay) * min(1, since * 200))
         }
     }

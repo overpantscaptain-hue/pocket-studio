@@ -34,6 +34,24 @@ enum Theme {
     private static let trackColors = [0xE39761, 0x60B4EC, 0x7BBE7D, 0xE18CB5, 0xB09CEC, 0xC2AA4E, 0x37C2BB, 0xEA8C8D].map { Color(hex: $0) }
     static let silenced = Color(hex: 0x70757C)
     static func track(_ i: Int) -> Color { trackColors[((i % trackColors.count) + trackColors.count) % trackColors.count] }
+
+    private static let trackClips = trackColors.map(ClipColors.init)
+    private static let silencedClips = ClipColors(silenced)
+    static func clip(_ i: Int, isAudible: Bool) -> ClipColors {
+        isAudible ? trackClips[((i % trackClips.count) + trackClips.count) % trackClips.count] : silencedClips
+    }
+}
+
+/// The shades a clip is drawn in, mixed once from its track's color.
+struct ClipColors {
+    var body: Color, selectedBody: Color, wave: Color, loud: Color
+
+    init(_ color: Color) {
+        body = color.mix(with: Theme.background, by: 0.62)
+        selectedBody = color.mix(with: Theme.background, by: 0.34)
+        wave = color.mix(with: .white, by: 0.1)
+        loud = color.mix(with: .white, by: 0.52)
+    }
 }
 
 // MARK: Buttons
@@ -263,6 +281,65 @@ struct Meter: View {
         }
         .clipShape(.rect(cornerRadius: 1))
         .accessibilityHidden(true)
+    }
+}
+
+/// The song's level, laid on its side with a scale. The thin line holds the latest peak,
+/// and the end turns red if the song got too loud. Tap to clear it.
+struct MasterMeter: View {
+    var model: StudioModel
+    private static let floor: Float = -54
+
+    @State private var held = StereoLevel.zero
+    @State private var heldAt = Date.distantPast
+    @State private var wentOver = false
+
+    private static func fraction(_ level: Float) -> CGFloat {
+        level > 0.001 ? CGFloat(min(max((20 * log10(level) - floor) / -floor, 0), 1)) : 0
+    }
+
+    var body: some View {
+        let level = model.masterLevel
+        Canvas { context, size in
+            let light: CGFloat = 5, width = size.width - light - 1
+            let colors = Gradient(stops: [
+                .init(color: Theme.green.opacity(0.85), location: 0), .init(color: Theme.green, location: 0.66),
+                .init(color: Theme.yellow, location: 0.86), .init(color: Theme.red, location: 0.98),
+            ])
+            for (i, (value, peak)) in [(level.left, held.left), (level.right, held.right)].enumerated() {
+                let y = CGFloat(i) * 7
+                context.fill(Path(CGRect(x: 0, y: y, width: width, height: 6)), with: .color(Theme.well))
+                context.fill(Path(CGRect(x: 0, y: y, width: width * Self.fraction(value), height: 6)),
+                             with: .linearGradient(colors, startPoint: .zero, endPoint: CGPoint(x: width, y: 0)))
+                let x = width * Self.fraction(peak)
+                if x > 1 { context.fill(Path(CGRect(x: x - 1, y: y, width: 1, height: 6)), with: .color(Theme.text)) }
+            }
+            context.fill(Path(CGRect(x: width + 1, y: 0, width: light, height: 13)), with: .color(wentOver ? Theme.red : Theme.well))
+            for db in [-48, -24, -12, 0] {
+                let x = width * CGFloat((Float(db) - Self.floor) / -Self.floor)
+                context.fill(Path(CGRect(x: x - 0.5, y: 15, width: 0.67, height: 2.5)), with: .color(Theme.tertiary))
+                context.draw(Text("\(db)").font(.system(size: 7.5, weight: .semibold).monospacedDigit()).foregroundStyle(Theme.tertiary),
+                             at: CGPoint(x: x, y: 23), anchor: db == 0 ? UnitPoint(x: 0.8, y: 0.5) : .center)
+            }
+        }
+        .frame(height: 28)
+        .contentShape(Rectangle())
+        .onTapGesture { wentOver = false; held = .zero }
+        .onChange(of: level) { hold(level) }
+        .onChange(of: model.transport) { if model.transport != .stopped { wentOver = false; held = .zero } }
+        .accessibilityElement()
+        .accessibilityLabel("Song level")
+        .accessibilityValue(wentOver ? "Too loud" : "OK")
+    }
+
+    private func hold(_ level: StereoLevel) {
+        if max(level.left, level.right) >= 1, !wentOver { wentOver = true }
+        let now = Date.now
+        if level.left >= held.left || level.right >= held.right {
+            held = StereoLevel(left: max(level.left, held.left), right: max(level.right, held.right)); heldAt = now
+        } else if now.timeIntervalSince(heldAt) > 1.2 {
+            held = level; heldAt = now
+        }
     }
 }
 

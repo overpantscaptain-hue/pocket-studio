@@ -10,11 +10,13 @@ public struct Clip: Codable, Identifiable, Hashable, Sendable {
     public var sourceOffset: Int64
     public var length: Int64
     public var gain: Float
+    /// Made with the mic here, so peaks at full scale mean it was recorded too loud.
+    public var isTake: Bool
 
     public init(id: UUID = UUID(), name: String, file: String, start: Int64,
-                sourceOffset: Int64 = 0, length: Int64, gain: Float = 1) {
+                sourceOffset: Int64 = 0, length: Int64, gain: Float = 1, isTake: Bool = false) {
         self.id = id; self.name = name; self.file = file; self.start = start
-        self.sourceOffset = sourceOffset; self.length = length; self.gain = gain
+        self.sourceOffset = sourceOffset; self.length = length; self.gain = gain; self.isTake = isTake
     }
 
     public init(from decoder: Decoder) throws {
@@ -26,6 +28,7 @@ public struct Clip: Codable, Identifiable, Hashable, Sendable {
         sourceOffset = max(0, try c.decodeIfPresent(Int64.self, forKey: .sourceOffset) ?? 0)
         length = max(0, try c.decode(Int64.self, forKey: .length))
         gain = try c.decodeIfPresent(Float.self, forKey: .gain) ?? 1
+        isTake = try c.decodeIfPresent(Bool.self, forKey: .isTake) ?? false
     }
 
     public var end: Int64 { start + length }
@@ -51,11 +54,13 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
     public var isMuted: Bool
     public var isSoloed: Bool
     public var clips: [Clip]
+    /// The picture you chose for it, or nil to go by its name.
+    public var icon: String?
 
     public init(id: UUID = UUID(), name: String, color: Int = 0, volume: Float = 1, pan: Float = 0,
-                isMuted: Bool = false, isSoloed: Bool = false, clips: [Clip] = []) {
+                isMuted: Bool = false, isSoloed: Bool = false, clips: [Clip] = [], icon: String? = nil) {
         self.id = id; self.name = name; self.color = color; self.volume = volume; self.pan = pan
-        self.isMuted = isMuted; self.isSoloed = isSoloed; self.clips = clips
+        self.isMuted = isMuted; self.isSoloed = isSoloed; self.clips = clips; self.icon = icon
     }
 
     public init(from decoder: Decoder) throws {
@@ -68,6 +73,7 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
         isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         isSoloed = try c.decodeIfPresent(Bool.self, forKey: .isSoloed) ?? false
         clips = try c.decodeIfPresent([Clip].self, forKey: .clips) ?? []
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
     }
 
     /// Adds a clip, cutting away whatever it lands on. The audio files themselves are untouched.

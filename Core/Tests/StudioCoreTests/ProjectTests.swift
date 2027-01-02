@@ -93,3 +93,12 @@ func temporaryFolder() throws -> URL {
         #expect(FaderLaw.label(1) == "0.0" && FaderLaw.label(0) == "-∞" && FaderLaw.label(2) == "+6.0")
     }
 }
+
+@Test func olderSongsOpenWithoutTheNewFields() throws {
+    let old = #"{"id":"6F1B1C0E-54F0-4C5B-9E0B-0C4E3B1D2A10","name":"Vocal","clips":[{"id":"6F1B1C0E-54F0-4C5B-9E0B-0C4E3B1D2A11","file":"a.wav","start":0,"length":10}]}"#
+    var track = try JSONDecoder().decode(Track.self, from: Data(old.utf8))
+    #expect(track.icon == nil && track.clips[0].isTake == false)
+    track.icon = "voice"; track.clips[0].isTake = true
+    let again = try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(track))
+    #expect(again == track)
+}

@@ -36,11 +36,45 @@ final class WalkthroughTests: XCTestCase {
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 10))
     }
 
+    /// The panel remembers how you left it, so start from a known state.
+    private func showTrackControls(_ shown: Bool) {
+        let button = app.buttons[shown ? "Show track controls" : "Hide track controls"]
+        if button.waitForExistence(timeout: 2) { button.tap(); sleep(1) }
+    }
+
+    /// Drags sideways across the first track, above its fader.
+    private func swipePanel(from: CGFloat, to: CGFloat) {
+        let ruler = app.otherElements["Song position"].firstMatch
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let y = ruler.frame.maxY + 14
+        origin.withOffset(CGVector(dx: from, dy: y)).press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: to, dy: y + 2)))
+        sleep(1)
+    }
+
+    func testSwipingTheTrackPanel() {
+        openDemo()
+        showTrackControls(false)
+        let edge = app.buttons["Show track controls"].frame
+        XCTAssertFalse(app.buttons["Mute Vocal"].exists, "Icons only to begin with")
+        swipePanel(from: edge.minX - 10, to: edge.minX + 150)
+        XCTAssertTrue(app.buttons["Mute Vocal"].waitForExistence(timeout: 5), "Swiping right should open the controls")
+        swipePanel(from: edge.minX + 50, to: edge.minX - 60)
+        XCTAssertTrue(app.buttons["Mute Vocal"].waitForNonExistence(timeout: 5), "Swiping left should tuck them away")
+        // Moving a fader must not move the panel.
+        showTrackControls(true)
+        let fader = app.descendants(matching: .any)["Volume for Acoustic L"].firstMatch
+        let before = fader.value as? String
+        fader.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)).press(forDuration: 0.05, thenDragTo: fader.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+        XCTAssertNotEqual(fader.value as? String, before, "The fader should move")
+        XCTAssertTrue(app.buttons["Mute Vocal"].exists, "The panel should stay open")
+    }
+
     func testEveryScreen() {
         snap("01 songs")
         openDemo()
-        sleep(1)
+        showTrackControls(true); sleep(1)
         snap("02 song")
+        showTrackControls(false)
         // Looping keeps the song going however slow the build server is.
         tap("Loop"); tap("Play"); sleep(3); snap("03 playing")
         XCTAssertFalse(app.alerts.firstMatch.exists, "Playing showed an error")
@@ -67,6 +101,7 @@ final class WalkthroughTests: XCTestCase {
     func testRecordUndoAndReopen() {
         tap("New song")
         XCTAssertTrue(app.buttons["Record"].waitForExistence(timeout: 10))
+        showTrackControls(true)
         tap("Record")
         allowMicIfAsked()
         XCTAssertTrue(app.buttons["Stop recording"].waitForExistence(timeout: 10))
