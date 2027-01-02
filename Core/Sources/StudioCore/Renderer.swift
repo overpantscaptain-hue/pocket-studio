@@ -145,7 +145,8 @@ public final class Renderer: @unchecked Sendable {
     private var countIn: ClickTrack?
     private var songStart: Int64 = 0
     private var voice = Voice()
-    private var masterGain: Float = 1
+    /// Nil until something has played, so a song doesn't begin by sliding to its volume.
+    private var masterGain: Float?
     /// Decided each time playback starts: a song at normal speed is passed through untouched.
     private var isResampling = false
     private var tapeL: UnsafeMutablePointer<Float>
@@ -589,11 +590,12 @@ public final class Renderer: @unchecked Sendable {
 
     private func finish(frames n: Int, left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>) {
         let target = plan?.master ?? 1
-        let step = (target - masterGain) / Float(max(n, 1))
+        var gain = masterGain ?? target
+        let step = (target - gain) / Float(max(n, 1))
         var peakL: Float = 0, peakR: Float = 0
         for i in 0..<n {
-            masterGain += step
-            let l = left[i] * masterGain, r = right[i] * masterGain
+            gain += step
+            let l = left[i] * gain, r = right[i] * gain
             peakL = max(peakL, abs(l)); peakR = max(peakR, abs(r))
             left[i] = Self.softLimit(l); right[i] = Self.softLimit(r)
         }
