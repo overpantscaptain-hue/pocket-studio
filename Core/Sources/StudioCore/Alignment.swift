@@ -22,14 +22,16 @@ public struct RecordingTiming: Equatable, Sendable {
     public var anchor: ClockAnchor
     /// Delay between the app and your ears, plus between the mic and the app.
     public var latency: Double
+    /// Song frames that pass for each real one, when the whole song is sped up or slowed down.
+    public var rate: Double
 
-    public init(firstSampleHost: Double, anchor: ClockAnchor, latency: Double) {
-        self.firstSampleHost = firstSampleHost; self.anchor = anchor; self.latency = latency
+    public init(firstSampleHost: Double, anchor: ClockAnchor, latency: Double, rate: Double = 1) {
+        self.firstSampleHost = firstSampleHost; self.anchor = anchor; self.latency = latency; self.rate = rate
     }
 
     /// Where the file's first sample belongs in the song. This can be before the start of the song.
     public var fileStart: Int64 {
-        anchor.frame + Int64(((firstSampleHost - anchor.hostSeconds - latency) * studioSampleRate).rounded())
+        anchor.frame + Int64(((firstSampleHost - anchor.hostSeconds - latency) * studioSampleRate * rate).rounded())
     }
 
     /// Turns the raw recording into a clip covering `start` onward (up to `end`, when given).
@@ -39,6 +41,22 @@ public struct RecordingTiming: Equatable, Sendable {
         // Under 50 ms is an accidental tap, not a take.
         guard finish - begin >= frames(seconds: 0.05) else { return nil }
         return Clip(name: name, file: file, start: begin, sourceOffset: begin - fileStart, length: finish - begin, isTake: true)
+    }
+
+    /// Turns one long recording made over a loop into a clip with a take for every pass.
+    /// The last pass counts if at least a quarter of it was played. The newest complete take is the one chosen.
+    public func takes(name: String, file: String, recorded: Int64, loop: Range<Int64>) -> Clip? {
+        let length = Int64(loop.count), first = loop.lowerBound - fileStart
+        let available = recorded - first
+        let full = available / length, rest = available % length
+        guard available > 0, full > 0 else { return clip(name: name, file: file, recorded: recorded, start: loop.lowerBound, end: loop.upperBound) }
+        let count = full + (rest >= length / 4 ? 1 : 0)
+        // If the mic woke up a moment late, every take starts that much later.
+        let late = max(0, -first)
+        var clip = Clip(name: name, file: file, start: loop.lowerBound + late, length: length - late, isTake: true)
+        if count > 1 { clip.takes = (0..<count).map { first + $0 * length }; clip.take = Int(full) - 1 }
+        clip.sourceOffset = first + (full - 1) * length + late
+        return clip
     }
 }
 

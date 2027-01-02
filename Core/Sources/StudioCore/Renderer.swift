@@ -46,14 +46,17 @@ final class RenderPlan: @unchecked Sendable {
     let clicks: ClickTrack?
     let loop: Range<Int64>?
     let master: Float
+    let rate: Double
+    let resampler: SincTable?
     private let sources: [AudioSource]
 
     init(id: Int, tracks: [TrackItem], clips: [ClipItem], clicks: ClickTrack?, loop: Range<Int64>?,
-         master: Float, sources: [AudioSource]) {
+         master: Float, rate: Double, resampler: SincTable?, sources: [AudioSource]) {
         self.id = id
         self.tracks = .allocate(capacity: tracks.count); _ = self.tracks.initialize(from: tracks)
         self.clips = .allocate(capacity: clips.count); _ = self.clips.initialize(from: clips)
         self.clicks = clicks; self.loop = loop; self.master = master; self.sources = sources
+        self.rate = rate; self.resampler = resampler
     }
 
     deinit { tracks.deallocate(); clips.deallocate() }
@@ -110,12 +113,23 @@ public final class Renderer: @unchecked Sendable {
     private var songStart: Int64 = 0
     private var voice = Voice()
     private var masterGain: Float = 1
+    /// Decided each time playback starts: a song at normal speed is passed through untouched.
+    private var isResampling = false
+    private var tapeL: UnsafeMutablePointer<Float>
+    private var tapeR: UnsafeMutablePointer<Float>
+    /// How far between two samples playback is, out of 2^32.
+    private var tapePhase: UInt64 = 0
+    private static let tapeBlock = 1024
+    private static let tapeCapacity = SincTable.taps + tapeBlock * 2 + 8
+    /// Samples read ahead so that the first one out is the first one in.
+    private static let tapeLead = SincTable.taps - SincTable.center
 
     // Main thread only
     private var nextPlanID = 1
     private var livePlans: [RenderPlan] = []
     private var liveCountIns: [ClickTrack] = []
     private var slotOfTrack: [UUID: Int] = [:]
+    private var resamplerCache: (rate: Double, table: SincTable)?
     private var clickCache: (tempo: TempoMap, length: Int64, track: ClickTrack)?
 
     public init() {
@@ -123,12 +137,15 @@ public final class Renderer: @unchecked Sendable {
         slots.initialize(repeating: Slot(), count: Project.maxTracks)
         busL = .allocate(capacity: Self.maxBlock); busL.initialize(repeating: 0, count: Self.maxBlock)
         busR = .allocate(capacity: Self.maxBlock); busR.initialize(repeating: 0, count: Self.maxBlock)
+        tapeL = .allocate(capacity: Self.tapeCapacity); tapeL.initialize(repeating: 0, count: Self.tapeCapacity)
+        tapeR = .allocate(capacity: Self.tapeCapacity); tapeR.initialize(repeating: 0, count: Self.tapeCapacity)
         meters = .allocate(capacity: Self.meterCount)
         for i in 0..<Self.meterCount { (meters + i).initialize(to: Atomic<UInt32>(0)) }
     }
 
     deinit {
         slots.deallocate(); busL.deallocate(); busR.deallocate()
+        tapeL.deallocate(); tapeR.deallocate()
         meters.deinitialize(count: Self.meterCount); meters.deallocate()
     }
 
@@ -169,17 +186,24 @@ public final class Renderer: @unchecked Sendable {
             var isStereo = false
             for (i, clip) in track.clips.enumerated() {
                 guard let source = sources[clip.file] else { continue }
-                let end = min(clip.end, clip.start + source.frameCount - clip.sourceOffset)
-                guard end > clip.start else { continue }
+                var end = min(clip.end, clip.start + source.frameCount - clip.sourceOffset)
+                let start = clip.start + max(0, -clip.sourceOffset), offset = max(0, clip.sourceOffset)
+                guard end > start else { continue }
                 isStereo = isStereo || source.channels == 2
                 kept.append(source)
                 // A 2 ms ramp at each edge stops cuts from clicking, except inside a split, where there's nothing to hide.
                 let fades = track.fades(at: i)
                 let joinsPrevious = i > 0 && track.clips[i - 1].continues(into: clip)
                 let joinsNext = i + 1 < track.clips.count && clip.continues(into: track.clips[i + 1])
-                clips.append(.init(samples: source.samples, channels: source.channels, offset: clip.sourceOffset,
-                                   start: clip.start, end: end, gain: clip.gain,
-                                   fadeIn: joinsPrevious ? 0 : max(fades.fadeIn, 96), fadeOut: joinsNext ? 0 : max(fades.fadeOut, 96)))
+                var fadeIn = joinsPrevious ? 0 : max(fades.fadeIn, 96), fadeOut = joinsNext ? 0 : max(fades.fadeOut, 96)
+                // Pieces of different takes blend for 10 ms, so the joins don't show.
+                if i > 0, track.clips[i - 1].isComped(with: clip) { fadeIn = max(fadeIn, 480) }
+                if end == clip.end, i + 1 < track.clips.count, clip.isComped(with: track.clips[i + 1]) {
+                    end = min(end + 480, clip.start + source.frameCount - clip.sourceOffset)
+                    fadeOut = max(fadeOut, end - clip.end)
+                }
+                clips.append(.init(samples: source.samples, channels: source.channels, offset: offset,
+                                   start: start, end: end, gain: clip.gain, fadeIn: fadeIn, fadeOut: fadeOut))
             }
             let gain = project.isAudible(track) ? track.volume : 0
             let pan = Self.panGains(track.pan, stereo: isStereo)
@@ -189,7 +213,7 @@ public final class Renderer: @unchecked Sendable {
         if useLoop, let l = project.loop, l.isOn, l.end - l.start >= 2400 { loop = l.start..<l.end }
         let new = RenderPlan(id: nextPlanID, tracks: tracks, clips: clips,
                              clicks: metronome ? clickTrack(project) : nil,
-                             loop: loop, master: project.masterVolume, sources: kept)
+                             loop: loop, master: project.masterVolume, rate: project.rate, resampler: resampler(project.rate), sources: kept)
         nextPlanID += 1
         // The audio thread must never be the one to free a plan, so hold on to the one it is using.
         // It only switches while holding the inbox, which makes this reading exact.
@@ -199,6 +223,15 @@ public final class Renderer: @unchecked Sendable {
             return planInUse.load(ordering: .acquiring)
         }
         livePlans.removeAll { $0.id != inUse && $0.id != new.id }
+    }
+
+    private func resampler(_ rate: Double) -> SincTable? {
+        if let c = resamplerCache, c.rate == rate { return c.table }
+        // At normal speed it's only needed while a speed change is being undone during playback.
+        if rate == 1, resamplerCache == nil { return nil }
+        let table = SincTable(rate: rate)
+        resamplerCache = (rate, table)
+        return table
     }
 
     private func clickTrack(_ project: Project) -> ClickTrack {
@@ -262,7 +295,7 @@ public final class Renderer: @unchecked Sendable {
         if let command {
             if playing {
                 done = min(frames, Self.fadeOut)
-                renderSong(offset: 0, frames: done, left: left, right: right)
+                renderTape(offset: 0, frames: done, left: left, right: right)
                 for i in 0..<done {
                     let g = 1 - Float(i + 1) / Float(done)
                     left[i] *= g; right[i] *= g
@@ -276,6 +309,7 @@ public final class Renderer: @unchecked Sendable {
                 songStart = from
                 position = from - length
                 countIn = clicks
+                startTape()
             case .stop(let at):
                 playing = false
                 position = at
@@ -286,10 +320,10 @@ public final class Renderer: @unchecked Sendable {
         }
 
         if playing {
-            publishAnchor(ClockAnchor(hostSeconds: hostSeconds + Double(done) / studioSampleRate, frame: position))
-            renderSong(offset: done, frames: frames - done, left: left, right: right)
+            publishAnchor(ClockAnchor(hostSeconds: hostSeconds + Double(done) / studioSampleRate, frame: heardPosition))
+            renderTape(offset: done, frames: frames - done, left: left, right: right)
         }
-        sharedPosition.store(max(position, songStart), ordering: .releasing)
+        sharedPosition.store(max(heardPosition, songStart), ordering: .releasing)
 
         finish(frames: frames, left: left, right: right)
     }
@@ -299,6 +333,48 @@ public final class Renderer: @unchecked Sendable {
         anchorHost.store(anchor.hostSeconds.bitPattern, ordering: .sequentiallyConsistent)
         anchorFrame.store(anchor.frame, ordering: .sequentiallyConsistent)
         anchorSequence.add(1, ordering: .sequentiallyConsistent)
+    }
+
+    private var heardPosition: Int64 { playing && isResampling ? position - Int64(Self.tapeLead) : position }
+
+    private func startTape() {
+        isResampling = plan.map { $0.rate != 1 && $0.resampler != nil } ?? false
+        guard isResampling else { return }
+        tapePhase = 0
+        tapeL.update(repeating: 0, count: SincTable.taps)
+        tapeR.update(repeating: 0, count: SincTable.taps)
+        renderSong(offset: SincTable.center, frames: Self.tapeLead, left: tapeL, right: tapeR)
+    }
+
+    /// Plays the song at its own speed, like tape running fast or slow past the head.
+    private func renderTape(offset: Int, frames: Int, left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>) {
+        guard isResampling, let plan, let table = plan.resampler else {
+            renderSong(offset: offset, frames: frames, left: left, right: right)
+            return
+        }
+        let step = UInt64(plan.rate * 4_294_967_296), taps = SincTable.taps
+        var at = offset
+        let end = offset + frames
+        while at < end {
+            let n = min(end - at, Self.tapeBlock)
+            let after = tapePhase + UInt64(n) * step
+            let fresh = Int(after >> 32)
+            (tapeL + taps).update(repeating: 0, count: fresh)
+            (tapeR + taps).update(repeating: 0, count: fresh)
+            renderSong(offset: taps, frames: fresh, left: tapeL, right: tapeR)
+            var phase = tapePhase
+            for i in 0..<n {
+                let whole = Int(phase >> 32), fraction = Float(phase & 0xFFFF_FFFF) / 4_294_967_296
+                left[at + i] += table.value(tapeL + whole, fraction)
+                right[at + i] += table.value(tapeR + whole, fraction)
+                phase += step
+            }
+            tapePhase = after & 0xFFFF_FFFF
+            // Keep the last stretch: the next block reads across the join.
+            memmove(tapeL, tapeL + fresh, taps * MemoryLayout<Float>.stride)
+            memmove(tapeR, tapeR + fresh, taps * MemoryLayout<Float>.stride)
+            at += n
+        }
     }
 
     /// Plays forward, splitting the work wherever a count-in ends or the loop wraps.

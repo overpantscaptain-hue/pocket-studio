@@ -45,7 +45,9 @@ extension Clip {
 
     /// Moves the left edge, uncovering or hiding audio. The sound itself stays where it is in the song.
     mutating func trimStart(to frame: Int64) {
-        let earliest = max(0, start - sourceOffset)
+        // With several takes, only as far back as the first one reaches, so they can all be swapped in.
+        let reach = takes.indices.contains(take) ? sourceOffset - takes[take] + (takes.min() ?? 0) : sourceOffset
+        let earliest = max(0, start - max(0, reach))
         let new = max(earliest, min(frame, end - Self.minimumLength))
         sourceOffset += new - start; length -= new - start; start = new
         fitFades()

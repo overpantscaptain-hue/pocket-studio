@@ -150,7 +150,9 @@ private struct PositionDisplay: View {
                 divider
                 cell(clock(model.playhead, tenths: true), "TIME", width: 62, color: isRecording ? Theme.red : Theme.text)
                 divider
-                cell(tempo.bpm.formatted(.number.precision(.fractionLength(0...1))), "BPM", width: 42)
+                let isNormal = model.project.semitones == 0
+                cell(tempo.bpm.formatted(.number.precision(.fractionLength(0...1))), isNormal ? "BPM" : "AT \(Int((model.project.rate * 100).rounded()))%",
+                     width: isNormal ? 42 : 50, color: isNormal ? Theme.text : Theme.accent)
                 divider
                 cell(tempo.signature(atBar: at.bar).label, "SIG", width: 42)
             }
@@ -200,7 +202,8 @@ struct SnapPicker: View {
 /// Tools for the selected clip, docked along the bottom.
 private struct ClipDock: View {
     var model: StudioModel
-    @State private var showsVolume = false
+    private enum Page { case tools, volume, speed, takes }
+    @State private var page = Page.tools
 
     var body: some View {
         HStack(spacing: 0) {
@@ -214,12 +217,17 @@ private struct ClipDock: View {
                 }
                 .lineLimit(1)
                 .frame(width: 140, alignment: .leading)
-                if showsVolume { volume(clip) } else { tools }
+                switch page {
+                case .volume: volume(clip)
+                case .speed: speed(clip)
+                case .takes where clip.takes.count > 1: takes(clip)
+                default: tools(clip)
+                }
             }
             Spacer(minLength: 4)
             DockTool("Delete", "trash", label: "Delete clip") { model.deleteSelectedClip() }
-            DockTool("Done", "checkmark", label: showsVolume ? "Close clip volume" : "Deselect clip") {
-                if showsVolume { showsVolume = false } else { model.selectedClip = nil }
+            DockTool("Done", "checkmark", label: page == .tools ? "Deselect clip" : "Back to clip tools") {
+                if page == .tools { model.selectedClip = nil } else { page = .tools }
             }
         }
         .padding(.leading, 12).padding(.trailing, 4)
@@ -228,12 +236,18 @@ private struct ClipDock: View {
         .overlay(alignment: .top) { Rectangle().fill(.black).frame(height: 1).ignoresSafeArea(edges: .horizontal) }
     }
 
-    private var tools: some View {
+    private func tools(_ clip: Clip) -> some View {
         ScrollView(.horizontal) {
             HStack(spacing: 0) {
+                if clip.takes.count > 1 {
+                    DockTool("Take \(clip.take + 1)/\(clip.takes.count)", "square.stack", label: "Takes", tint: Theme.accent) { page = .takes }
+                }
                 SplitTool(model: model)
                 DockTool("Duplicate", "plus.square.on.square", label: "Duplicate clip") { model.duplicateSelectedClip() }
-                DockTool("Volume", "speaker.wave.2", label: "Clip volume") { showsVolume = true }
+                DockTool("Volume", "speaker.wave.2", label: "Clip volume") { page = .volume }
+                DockTool("Speed", "gauge.with.dots.needle.50percent", label: "Clip speed", tint: clip.semitones == 0 ? Theme.text : Theme.accent) { page = .speed }
+                DockTool("Reverse", "arrow.uturn.left", label: "Reverse clip", tint: clip.isReversed ? Theme.accent : Theme.text) { model.processSelectedClip(flip: true) }
+                    .accessibilityAddTraits(clip.isReversed ? .isSelected : [])
                 Menu { SnapPicker(model: model).pickerStyle(.inline) } label: {
                     DockLabel(title: model.snap == .off ? "Snap off" : model.snap.title, icon: "grid", tint: model.snap == .off ? Theme.text : Theme.accent)
                 }
@@ -245,6 +259,37 @@ private struct ClipDock: View {
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+    }
+
+    private func speed(_ clip: Clip) -> some View {
+        SpeedControl(title: "Clip speed level", semitones: clip.semitones, isLive: false) { model.processSelectedClip(semitones: $0) }
+            .disabled(model.isProcessing)
+            .frame(maxWidth: 420).padding(.leading, 8)
+    }
+
+    /// Tap between takes while the song plays. Split the clip first to use a different take for each part.
+    private func takes(_ clip: Clip) -> some View {
+        HStack(spacing: 4) {
+            SplitTool(model: model)
+            ScrollView(.horizontal) {
+                HStack(spacing: 5) {
+                    ForEach(clip.takes.indices, id: \.self) { i in
+                        let isOn = i == clip.take
+                        Button { model.chooseTake(i) } label: {
+                            Text("\(i + 1)").font(.system(size: 14, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(isOn ? Theme.onAccent : Theme.text)
+                                .frame(width: 40, height: 34)
+                                .background(isOn ? Theme.accent : Theme.control, in: .rect(cornerRadius: 6))
+                                .frame(height: 50).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Take \(i + 1)").accessibilityAddTraits(isOn ? .isSelected : [])
+                    }
+                }
+            }
+            .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            DockTool("Keep this", "checkmark.rectangle.stack", label: "Keep only this take") { model.keepOnlyCurrentTake(); page = .tools }
+        }
     }
 
     private func volume(_ clip: Clip) -> some View {
@@ -285,14 +330,14 @@ private struct DockLabel: View {
 }
 
 private struct DockTool: View {
-    var title: String, icon: String, label: String, action: () -> Void
+    var title: String, icon: String, label: String, tint: Color, action: () -> Void
 
-    init(_ title: String, _ icon: String, label: String, action: @escaping () -> Void) {
-        self.title = title; self.icon = icon; self.label = label; self.action = action
+    init(_ title: String, _ icon: String, label: String, tint: Color = Theme.text, action: @escaping () -> Void) {
+        self.title = title; self.icon = icon; self.label = label; self.tint = tint; self.action = action
     }
 
     var body: some View {
-        Button(action: action) { DockLabel(title: title, icon: icon) }
+        Button(action: action) { DockLabel(title: title, icon: icon, tint: tint) }
             .buttonStyle(DockStyle())
             .accessibilityLabel(label)
     }

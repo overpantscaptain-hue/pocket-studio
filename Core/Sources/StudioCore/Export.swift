@@ -13,7 +13,7 @@ public enum Exporter {
         let renderer = Renderer()
         renderer.load(project, sources: sources, metronome: false, useLoop: false)
         renderer.play(from: 0)
-        let total = project.end + frames(seconds: 0.5)
+        let total = Int64((Double(project.end) / project.rate).rounded(.up)) + frames(seconds: 0.5)
         let block = 4096
         var left = [Float](repeating: 0, count: block), right = left
         let writer = try WavWriter(url: url, channels: 2, format: .int24)

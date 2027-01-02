@@ -79,6 +79,58 @@ final class WalkthroughTests: XCTestCase {
         sleep(1)
     }
 
+    func testReverseAndSpeed() {
+        openDemo()
+        showTrackControls(false)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.56)).tap()
+        let normal = clipInfo
+        tap("Reverse clip"); sleep(2)
+        XCTAssertTrue(app.buttons["Reverse clip"].firstMatch.isSelected)
+        XCTAssertEqual(clipInfo, normal, "Reversing keeps the place and length")
+        tap("Clip speed")
+        tap("One semitone slower"); sleep(2)
+        XCTAssertNotEqual(clipInfo, normal, "Slower is longer")
+        drag("Clip speed level", by: -60); sleep(1)
+        snap("20 reversed and slowed")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        tap("Back to clip tools")
+        tap("Undo"); sleep(1); tap("Undo"); sleep(1); tap("Undo"); sleep(1)
+        XCTAssertEqual(clipInfo, normal, "Undo brings the original back")
+        XCTAssertFalse(app.buttons["Undo"].isEnabled)
+        // The whole song, changed while it plays.
+        tap("Deselect clip")
+        tap("Loop"); tap("Play"); sleep(1)
+        tap("Tempo and time signature")
+        tap("One semitone slower"); sleep(1); drag("Song speed", by: -25)
+        snap("21 tape speed")
+        XCTAssertTrue(app.buttons["Stop"].exists, "It should still be playing")
+        tap("Stop"); tap("Close panel")
+    }
+
+    func testLoopRecordingKeepsTakes() {
+        tap("New song")
+        tap("Loop")
+        tap("Record")
+        allowMicIfAsked()
+        XCTAssertTrue(app.buttons["Stop recording"].waitForExistence(timeout: 10))
+        // A bar of count-in, then four-bar passes of 8 seconds.
+        sleep(22)
+        snap("22 recording takes")
+        tap("Stop recording")
+        XCTAssertTrue(app.buttons["Takes"].waitForExistence(timeout: 10), "There should be more than one take")
+        snap("23 takes recorded")
+        tap("Takes")
+        tap("Take 1"); sleep(1)
+        XCTAssertTrue(app.buttons["Take 1"].firstMatch.isSelected)
+        // A different take for the second half.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.24)).tap(); sleep(1)
+        tap("Split clip at playhead"); sleep(1)
+        tap("Take 2"); sleep(1)
+        snap("24 two takes combined")
+        tap("Keep only this take")
+        XCTAssertTrue(app.buttons["Takes"].waitForNonExistence(timeout: 5))
+    }
+
     func testEditingClips() {
         openDemo()
         showTrackControls(false)
@@ -117,7 +169,7 @@ final class WalkthroughTests: XCTestCase {
         XCTAssertNotEqual(clipInfo, long, "Trimming should shorten the clip")
         drag("Fade out", by: -60)
         snap("15 fades")
-        tap("Clip volume"); sleep(1); snap("16 clip volume"); tap("Close clip volume")
+        tap("Clip volume"); sleep(1); snap("16 clip volume"); tap("Back to clip tools")
         let original = clipInfo
         tap("Duplicate clip"); sleep(1)
         XCTAssertNotEqual(clipInfo, original, "The copy should be selected")

@@ -13,6 +13,10 @@ final class StudioModel {
         var end: Int64?
         /// Measured at the start, because unplugging headphones mid-take changes what iOS reports.
         var latency: Double
+        /// Set when recording take after take over a loop.
+        var loop: Range<Int64>?
+        /// The whole song's speed, which can't change until the take is done.
+        var rate = 1.0
         var fileStart: Int64?
         /// Timeline frames for each drawn peak.
         var framesPerPeak = Double(Waveform.baseBin)
@@ -60,6 +64,9 @@ final class StudioModel {
     /// The song as it was when a clip drag began. Every step is worked out from here,
     /// so passing over other clips on the way doesn't cut them.
     @ObservationIgnored private var beforeDrag: Project?
+    private(set) var isProcessing = false
+    /// Reversed and varispeed copies made since the song was opened.
+    @ObservationIgnored private var processedFiles: Set<String> = []
 
     init(folder: ProjectFolder, store: ProjectStore, audio: AudioController) throws {
         self.folder = folder; self.store = store; self.audio = audio
@@ -92,6 +99,9 @@ final class StudioModel {
         audio.onMustStop = nil
         audio.shutDown()
         saveNow()
+        // Undo ends here, so copies that nothing uses anymore can go. Recordings are never touched.
+        let used = Set(project.tracks.flatMap(\.clips).map(\.file))
+        for file in processedFiles.subtracting(used) { try? FileManager.default.removeItem(at: folder.audioURL(file)) }
     }
 
     private func loadAudio() {
@@ -154,7 +164,7 @@ final class StudioModel {
     }
 
     private func pushToEngine() {
-        audio.renderer.load(project, sources: sources, metronome: project.metronome, useLoop: transport != .recording)
+        audio.renderer.load(project, sources: sources, metronome: project.metronome, useLoop: transport != .recording || liveTake?.loop != nil)
     }
 
     func undo() { endClipDrag(); guard transport != .recording, let p = history.undo(project) else { return }; restore(p) }
@@ -220,6 +230,55 @@ final class StudioModel {
         var copy: UUID?
         edit { copy = $0.duplicate(id) }
         if let copy { selectedClip = copy }
+    }
+
+    /// Changes a clip's speed or flips it. The app plays a processed copy, so the recording itself never changes.
+    func processSelectedClip(semitones: Double? = nil, flip: Bool = false) {
+        guard let id = selectedClip, transport != .recording, !isProcessing, busy == nil, let at = project.clip(id) else { return }
+        let clip = project.tracks[at.track].clips[at.clip]
+        let semitones = Varispeed.clamp(semitones ?? clip.semitones), isReversed = clip.isReversed != flip
+        guard semitones != clip.semitones || isReversed != clip.isReversed else { return }
+        isProcessing = true
+        Task {
+            // Most clips take a moment too short to mention.
+            let notice = Task { try? await Task.sleep(for: .seconds(0.4)); if !Task.isCancelled { busy = "Processing…" } }
+            defer { notice.cancel(); busy = nil; isProcessing = false }
+            do {
+                let original = clip.original ?? clip.file
+                let source = try sources[original] ?? AudioSource(wav: folder.audioURL(original))
+                let file = Varispeed.fileName(original, semitones: semitones, isReversed: isReversed)
+                if sources[file] == nil {
+                    let url = folder.audioURL(file)
+                    if !FileManager.default.fileExists(atPath: url.path) {
+                        try await Task.detached(priority: .userInitiated) {
+                            try Varispeed.render(source, rate: Varispeed.rate(semitones), isReversed: isReversed, to: url)
+                        }.value
+                        processedFiles.insert(file)
+                    }
+                    try addSource(file)
+                }
+                edit { $0.process(id, file: file, original: original, originalLength: source.frameCount, semitones: semitones, isReversed: isReversed) }
+            } catch { problem = error.localizedDescription }
+        }
+    }
+
+    func chooseTake(_ index: Int) {
+        guard let id = selectedClip else { return }
+        edit { $0.choose(take: index, for: id) }
+    }
+
+    func keepOnlyCurrentTake() {
+        guard let id = selectedClip else { return }
+        edit { $0.keepOnlyCurrentTake(of: id) }
+    }
+
+    /// Speeds up or slows down the whole song, like the speed knob on a tape machine.
+    func setSongSpeed(_ semitones: Double) {
+        guard transport != .recording else { return }
+        let wasNormal = project.semitones == 0
+        edit("song speed") { $0.semitones = Varispeed.clamp(semitones) }
+        // The engine only slows tape that started out that way, so start it again from here.
+        if transport == .playing, wasNormal, project.semitones != 0 { seek(to: playhead) }
     }
 
     func snapped(_ frame: Int64) -> Int64 { project.tempo.snapped(frame, to: snap) }
@@ -332,9 +391,12 @@ final class StudioModel {
         }
         beforeDouble = before
         selectedClip = nil
+        // With the loop on, it goes round and round and every pass is kept.
+        var start = start, loop: Range<Int64>?
+        if end == nil, let l = project.loop, l.isOn, l.end - l.start >= frames(seconds: 0.5) { loop = l.start..<l.end; start = l.start }
         transport = .recording
+        liveTake = LiveTake(track: track.id, start: start, end: end, latency: audio.latency, loop: loop, rate: project.rate)
         pushToEngine()
-        liveTake = LiveTake(track: track.id, start: start, end: end, latency: audio.latency)
         playhead = start
         isCountingIn = project.countIn
         startClock(at: start)
@@ -369,12 +431,14 @@ final class StudioModel {
             return
         }
         do {
-            let file = try await normalize(recorded)
+            let file = try await normalize(recorded, rate: take.rate)
             try addSource(file)
-            let timing = RecordingTiming(firstSampleHost: recorded.firstSampleHost, anchor: anchor, latency: latency)
+            let timing = RecordingTiming(firstSampleHost: recorded.firstSampleHost, anchor: anchor, latency: latency, rate: take.rate)
             let name = project.tracks.first { $0.id == take.track }?.name ?? "Take"
-            guard let clip = timing.clip(name: name, file: file, recorded: sources[file]?.frameCount ?? 0,
-                                         start: take.start, end: take.end ?? max(stoppedAt, take.start)) else {
+            let length = sources[file]?.frameCount ?? 0
+            let made = take.loop.map { timing.takes(name: name, file: file, recorded: length, loop: $0) }
+                ?? timing.clip(name: name, file: file, recorded: length, start: take.start, end: take.end ?? max(stoppedAt, take.start))
+            guard let clip = made else {
                 sources[file] = nil
                 try? FileManager.default.removeItem(at: folder.audioURL(file))
                 abandonTake()
@@ -400,11 +464,19 @@ final class StudioModel {
     }
 
     /// Takes are kept at the project's rate. Some audio interfaces record at others.
-    private func normalize(_ take: RecordedFile) async throws -> String {
-        guard take.sampleRate != studioSampleRate else { return take.url.lastPathComponent }
+    /// One sung along to a slowed-down song is sped up to match, so it plays at the right speed in the song.
+    private func normalize(_ take: RecordedFile, rate: Double) async throws -> String {
+        guard take.sampleRate != studioSampleRate || rate != 1 else { return take.url.lastPathComponent }
         let name = folder.newAudioName(take.url.deletingPathExtension().lastPathComponent)
         let target = folder.audioURL(name)
-        try await Task.detached { try AudioFiles.convert(take.url, to: target) }.value
+        try await Task.detached {
+            if rate == 1 { try AudioFiles.convert(take.url, to: target); return }
+            var source = take.url
+            let converted = target.appendingPathExtension("converted")
+            defer { try? FileManager.default.removeItem(at: converted) }
+            if take.sampleRate != studioSampleRate { try AudioFiles.convert(take.url, to: converted); source = converted }
+            try Varispeed.render(AudioSource(wav: source), rate: 1 / rate, isReversed: false, to: target)
+        }.value
         try? FileManager.default.removeItem(at: take.url)
         return name
     }
@@ -472,10 +544,11 @@ final class StudioModel {
         guard anchor != nil else { return }
 
         let now = renderer.currentFrame
-        let heard = now - frames(seconds: audio.outputLatency)
+        let heard = now - frames(seconds: audio.outputLatency * project.rate)
         playhead = max(heard, min(now, playStart))
         if playhead > reach { reach = playhead + frames(seconds: 30) }
-        let counting = transport == .recording && project.countIn && now <= playStart
+        // Once over it stays over, even when a loop comes back to where it began.
+        let counting = isCountingIn && transport == .recording && now <= playStart
         if counting != isCountingIn { isCountingIn = counting }
 
         for track in project.tracks { levels[track.id] = decay(levels[track.id], renderer.takeLevel(track: track.id)) }
@@ -491,8 +564,8 @@ final class StudioModel {
         inputLevel = max(audio.recorder.takeLevel(), inputLevel * 0.85)
         if var take = liveTake {
             if take.fileStart == nil, let host = audio.recorder.firstSampleHost, let anchor {
-                take.fileStart = RecordingTiming(firstSampleHost: host, anchor: anchor, latency: take.latency).fileStart
-                take.framesPerPeak = Double(Waveform.baseBin) * studioSampleRate / audio.recorder.recentSamples().sampleRate
+                take.fileStart = RecordingTiming(firstSampleHost: host, anchor: anchor, latency: take.latency, rate: take.rate).fileStart
+                take.framesPerPeak = Double(Waveform.baseBin) * studioSampleRate / audio.recorder.recentSamples().sampleRate * take.rate
             }
             let new = audio.recorder.takePeaks()
             if !new.isEmpty { take.waveform.append(new); take.peaks += new.count }

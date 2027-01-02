@@ -189,11 +189,15 @@ struct Knob: View {
     }
 }
 
-/// A horizontal fader with a mark at 0 dB. Double-tap to go back to it.
-struct Fader: View {
+/// A horizontal slider with a mark at its resting place. Double-tap to go back to it.
+struct SlideControl: View {
     var title: String
-    var gain: Float
-    var onChange: (Float) -> Void
+    /// 0 to 1.
+    var position: Double
+    var notch: Double
+    var label: String
+    var step = 0.05
+    var onChange: (Double) -> Void
     var onEnd: () -> Void = {}
 
     @State private var drag: NotchedDrag?
@@ -202,9 +206,8 @@ struct Fader: View {
         GeometryReader { geo in
             let cap: CGFloat = 11
             let travel = max(1, geo.size.width - cap)
-            let position = CGFloat(FaderLaw.position(gain)), unity = CGFloat(FaderLaw.position(1))
             ZStack(alignment: .leading) {
-                Rectangle().fill(Theme.tertiary).frame(width: 1, height: 11).offset(x: unity * travel + cap / 2 - 0.5)
+                Rectangle().fill(Theme.tertiary).frame(width: 1, height: 11).offset(x: notch * travel + cap / 2 - 0.5)
                 Capsule().fill(Theme.well).frame(height: 3)
                 Capsule().fill(Color(hex: 0x6E747C)).frame(width: position * travel + cap / 2, height: 3)
                 RoundedRectangle(cornerRadius: 2.5)
@@ -216,26 +219,82 @@ struct Fader: View {
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) { onChange(1); onEnd() }
+            .onTapGesture(count: 2) { onChange(notch); onEnd() }
             .gesture(
                 ControlDrag(sidewaysOnly: true) {
-                    drag = NotchedDrag(from: position, notch: unity, width: 0.012)
+                    drag = NotchedDrag(from: position, notch: notch, width: 0.012)
                 } onMove: { step in
-                    guard let now = drag?.move(by: step.width / travel) else { return }
-                    onChange(now == unity ? 1 : FaderLaw.gain(Float(now)))
+                    if let now = drag?.move(by: step.width / travel) { onChange(now) }
                 } onEnd: { drag = nil; onEnd() }
             )
-            .overlay(alignment: .top) { if drag != nil { ValueTag(text: "\(FaderLaw.label(gain)) dB") } }
+            .overlay(alignment: .top) { if drag != nil { ValueTag(text: label) } }
         }
         .frame(height: 32)
-        .sensoryFeedback(.selection, trigger: drag != nil && gain == 1)
+        .sensoryFeedback(.selection, trigger: drag != nil && position == notch)
         .accessibilityElement()
         .accessibilityLabel(title)
-        .accessibilityValue("\(FaderLaw.label(gain)) decibels")
+        .accessibilityValue(label)
         .accessibilityAdjustableAction { way in
-            onChange(FaderLaw.gain(FaderLaw.position(gain) + (way == .increment ? 0.05 : -0.05)))
+            onChange(min(max(position + (way == .increment ? step : -step), 0), 1))
             onEnd()
         }
+    }
+}
+
+/// Volume in decibels, resting at 0 dB.
+struct Fader: View {
+    var title: String
+    var gain: Float
+    var onChange: (Float) -> Void
+    var onEnd: () -> Void = {}
+
+    var body: some View {
+        let unity = Double(FaderLaw.position(1))
+        SlideControl(title: title, position: gain == 1 ? unity : Double(FaderLaw.position(gain)), notch: unity, label: "\(FaderLaw.label(gain)) dB",
+                     onChange: { onChange($0 == unity ? 1 : FaderLaw.gain(Float($0))) }, onEnd: onEnd)
+    }
+}
+
+/// Speed and pitch together, in semitones.
+struct SpeedControl: View {
+    var title: String
+    var semitones: Double
+    /// Whether the change is heard during the drag, or made once when the finger lifts.
+    var isLive: Bool
+    var onChange: (Double) -> Void
+    var onEnd: () -> Void = {}
+
+    @State private var draft: Double?
+
+    var body: some View {
+        let now = draft ?? semitones
+        HStack(spacing: 8) {
+            button("One semitone slower", "minus", now - 1)
+            SlideControl(title: title, position: (now + 12) / 24, notch: 0.5, label: Varispeed.label(now), step: 1.0 / 24) { position in
+                let new = Varispeed.clamp(position * 24 - 12)
+                if isLive { onChange(new) } else { draft = new }
+            } onEnd: {
+                if let draft, draft != semitones { onChange(draft) } else { draft = nil }
+                onEnd()
+            }
+            button("One semitone faster", "plus", now + 1)
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(now == 0 ? "0 st" : Varispeed.label(now)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                Text("\(Int((Varispeed.rate(now) * 100).rounded()))%").font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.secondary)
+            }
+            .monospacedDigit()
+            .frame(width: 50, alignment: .trailing)
+        }
+        .onChange(of: semitones) { draft = nil }
+    }
+
+    private func button(_ name: String, _ icon: String, _ value: Double) -> some View {
+        Button { onChange(Varispeed.clamp(value)); onEnd() } label: {
+            Image(systemName: icon).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.text)
+                .frame(width: 32, height: 30).background(Theme.control, in: .rect(cornerRadius: 6)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
     }
 }
 

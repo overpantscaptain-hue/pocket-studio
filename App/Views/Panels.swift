@@ -69,6 +69,10 @@ struct TempoPanel: View {
                 }
                 .buttonStyle(.plain)
 
+                Text("Tape speed").panelHeading()
+                SpeedControl(title: "Song speed", semitones: model.project.semitones, isLive: true, onChange: model.setSongSpeed, onEnd: model.endGesture)
+                    .panelRow()
+
                 Text("Recording").panelHeading()
                 PanelRow(title: "Count-in") {
                     Segments(options: [("Off", false), ("1 bar", true)], selection: Binding(get: { model.project.countIn }, set: { if $0 != model.project.countIn { model.toggleCountIn() } }))

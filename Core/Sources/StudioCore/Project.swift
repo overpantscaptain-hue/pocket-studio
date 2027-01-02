@@ -7,6 +7,7 @@ public struct Clip: Codable, Identifiable, Hashable, Sendable {
     public var file: String
     public var start: Int64
     /// Frames skipped at the head of the file. Recordings keep their count-in here, out of earshot.
+    /// Negative when the clip begins before its audio does, as a reversed unfinished take can.
     public var sourceOffset: Int64
     public var length: Int64
     public var gain: Float
@@ -15,6 +16,13 @@ public struct Clip: Codable, Identifiable, Hashable, Sendable {
     /// Fade lengths in frames.
     public var fadeIn: Int64 = 0
     public var fadeOut: Int64 = 0
+    /// The untouched recording, when `file` is a reversed or varispeed copy of it.
+    public var original: String?
+    public var semitones: Double = 0
+    public var isReversed = false
+    /// Loop recording keeps every pass in one file. This is where each pass has the same beat, and `take` is the one playing.
+    public var takes: [Int64] = []
+    public var take = 0
 
     public init(id: UUID = UUID(), name: String, file: String, start: Int64,
                 sourceOffset: Int64 = 0, length: Int64, gain: Float = 1, isTake: Bool = false) {
@@ -28,12 +36,17 @@ public struct Clip: Codable, Identifiable, Hashable, Sendable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Clip"
         file = try c.decode(String.self, forKey: .file)
         start = try c.decode(Int64.self, forKey: .start)
-        sourceOffset = max(0, try c.decodeIfPresent(Int64.self, forKey: .sourceOffset) ?? 0)
+        sourceOffset = try c.decodeIfPresent(Int64.self, forKey: .sourceOffset) ?? 0
         length = max(0, try c.decode(Int64.self, forKey: .length))
         gain = try c.decodeIfPresent(Float.self, forKey: .gain) ?? 1
         isTake = try c.decodeIfPresent(Bool.self, forKey: .isTake) ?? false
         fadeIn = try c.decodeIfPresent(Int64.self, forKey: .fadeIn) ?? 0
         fadeOut = try c.decodeIfPresent(Int64.self, forKey: .fadeOut) ?? 0
+        original = try c.decodeIfPresent(String.self, forKey: .original)
+        semitones = try c.decodeIfPresent(Double.self, forKey: .semitones) ?? 0
+        isReversed = try c.decodeIfPresent(Bool.self, forKey: .isReversed) ?? false
+        takes = try c.decodeIfPresent([Int64].self, forKey: .takes) ?? []
+        take = try c.decodeIfPresent(Int.self, forKey: .take) ?? 0
         fitFades()
     }
 
@@ -125,6 +138,9 @@ public struct Project: Codable, Hashable, Sendable {
     public var masterVolume: Float
     public var metronome: Bool
     public var countIn: Bool
+    /// Plays the whole song faster and higher, or slower and lower.
+    public var semitones: Double = 0
+    public var rate: Double { Varispeed.rate(semitones) }
 
     public init(name: String, tempo: TempoMap = TempoMap(), tracks: [Track] = [], now: Date = Date()) {
         format = Self.currentFormat
@@ -146,6 +162,7 @@ public struct Project: Codable, Hashable, Sendable {
         masterVolume = try c.decodeIfPresent(Float.self, forKey: .masterVolume) ?? 1
         metronome = try c.decodeIfPresent(Bool.self, forKey: .metronome) ?? true
         countIn = try c.decodeIfPresent(Bool.self, forKey: .countIn) ?? true
+        semitones = Varispeed.clamp(try c.decodeIfPresent(Double.self, forKey: .semitones) ?? 0)
     }
 
     public var end: Int64 { tracks.flatMap(\.clips).map(\.end).max() ?? 0 }

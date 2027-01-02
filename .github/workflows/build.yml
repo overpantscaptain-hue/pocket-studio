@@ -43,8 +43,8 @@ jobs:
       matrix:
         include:
           - { part: screens, only: "testEveryScreen testSwipingTheTrackPanel" }
-          - { part: recording, only: "testRecordUndoAndReopen" }
-          - { part: editing, only: "testEditingClips testExport" }
+          - { part: recording, only: "testRecordUndoAndReopen testLoopRecordingKeepsTakes" }
+          - { part: editing, only: "testEditingClips testReverseAndSpeed testExport" }
     steps:
       - uses: actions/checkout@v7
       - run: brew install xcodegen && xcodegen generate

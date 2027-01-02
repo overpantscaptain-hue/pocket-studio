@@ -10,7 +10,7 @@ Every push to `main` builds an unsigned `PocketStudio.ipa` and attaches it to a 
 
 ## Progress
 1. Recording: done
-2. Editing: next
+2. Editing: in testing
 3. Sound character
 4. Instruments
 5. Experimental

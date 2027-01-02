@@ -491,24 +491,40 @@ private struct LaneCanvas: View {
         context.stroke(line, with: .color(.white.opacity(0.75)), lineWidth: 1)
     }
 
+    private static func caption(_ clip: Clip) -> String {
+        [clip.name, clip.takes.count > 1 ? "take \(clip.take + 1)" : nil, clip.isReversed ? "reversed" : nil,
+         clip.semitones == 0 ? nil : Varispeed.label(clip.semitones)].compactMap { $0 }.joined(separator: " · ")
+    }
+
     private func drawFrame(_ clip: Clip, colors: ClipColors, isSelected: Bool, top: CGFloat, in context: GraphicsContext) {
         let box = box(clip, top: top)
         var inner = context
         inner.clip(to: Path(roundedRect: box, cornerRadius: 5))
         // The fade dot takes the corner while the clip is selected.
         let indent: CGFloat = isSelected && box.width >= 64 ? 20 : 7
-        inner.draw(Text(clip.name).font(.system(size: 10, weight: .semibold)).foregroundStyle(isSelected ? .white : colors.loud),
+        inner.draw(Text(Self.caption(clip)).font(.system(size: 10, weight: .semibold)).foregroundStyle(isSelected ? .white : colors.loud),
                    at: CGPoint(x: max(box.minX + indent, 7), y: box.minY + Self.strip / 2 + 1), anchor: .leading)
         context.stroke(Path(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4.5), with: .color(isSelected ? .white.opacity(0.9) : .black.opacity(0.35)), lineWidth: 1)
     }
 
     private func draw(_ take: StudioModel.LiveTake, top: CGFloat, size: CGSize, in context: GraphicsContext) {
-        guard let fileStart = take.fileStart else { return }
-        let end = min(fileStart + Int64(Double(take.peaks) * take.framesPerPeak), take.end ?? .max)
+        guard var fileStart = take.fileStart else { return }
+        let recorded = Int64(Double(take.peaks) * take.framesPerPeak)
+        var pass: Int64?
+        if let loop = take.loop {
+            // Show only the pass being played now.
+            let n = max(0, (fileStart + recorded - loop.lowerBound) / Int64(loop.count))
+            fileStart -= n * Int64(loop.count)
+            pass = n + 1
+        }
+        let end = min(fileStart + recorded, take.end ?? .max)
         let a = scale.x(max(take.start, fileStart)), b = scale.x(end)
         guard b > a else { return }
         let box = CGRect(x: a, y: top + 1.5, width: b - a, height: laneHeight - 4)
         context.fill(Path(roundedRect: box, cornerRadius: 4), with: .color(Theme.red.opacity(0.22)))
+        if let pass {
+            context.draw(Text("Take \(pass)").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.text), at: CGPoint(x: max(a, 0) + 7, y: box.minY + 8), anchor: .leading)
+        }
         let stretch = Double(Waveform.baseBin) / take.framesPerPeak
         drawWave(from: max(0, a), to: min(size.width, b), mid: box.midY, half: box.height / 2 - 3, wave: Theme.red.opacity(0.62), loud: Theme.red, marksClipping: true, in: context) { x in
             let f = Double(scale.frame(x) - fileStart) * stretch
