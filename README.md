@@ -11,7 +11,7 @@ Every push to `main` builds an unsigned `PocketStudio.ipa` and attaches it to a 
 ## Progress
 1. Recording: done
 2. Editing: done
-3. Sound character: mixer, effects and presets done. Next: playing live through them, and freezing tracks
-4. Instruments
+3. Sound character: done
+4. Instruments: next
 5. Experimental
 6. Finishing
