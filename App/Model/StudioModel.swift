@@ -6,6 +6,8 @@ import SwiftUI
 @MainActor @Observable
 final class StudioModel {
     enum Transport: Equatable { case stopped, playing, recording }
+    /// What's open beside the song. Effects are for one track, or for the whole song when there's no track.
+    enum Panel: Equatable { case tempo, tuner, sound, export, effects(UUID?) }
 
     struct LiveTake {
         var track: UUID
@@ -42,7 +44,12 @@ final class StudioModel {
     private(set) var waveforms: [String: Waveform] = [:]
     private(set) var busy: String?
     var selectedClip: UUID?
-    var selectedTrack: UUID?
+    var selectedTrack: UUID? {
+        // Open effects follow you from track to track.
+        didSet { if case .effects(.some(let old)) = panel, old != selectedTrack { panel = selectedTrack.map { .effects($0) } } }
+    }
+    var panel: Panel?
+    var isMixing = false
     var problem: String?
     /// What clips and the playhead line up with.
     var snap = Snap(rawValue: UserDefaults.standard.string(forKey: "snap") ?? "") ?? .beat {
@@ -60,6 +67,7 @@ final class StudioModel {
     @ObservationIgnored private var playAsked = 0.0
     @ObservationIgnored private var anchor: ClockAnchor?
     @ObservationIgnored private var isSwitching = false
+    @ObservationIgnored private var lastHeard: Int64 = 0
     @ObservationIgnored private var isWaitingForSound = false
     @ObservationIgnored private var beforeDouble: Project?
     /// The song as it was when a clip drag began. Every step is worked out from here,
@@ -137,6 +145,18 @@ final class StudioModel {
     }
 
     func endGesture() { editKey = nil }
+
+    func editTrack(_ id: UUID, _ key: String? = nil, _ change: (inout Track) -> Void) {
+        edit(key) { p in if let t = p.trackIndex(id) { change(&p.tracks[t]) } }
+    }
+
+    /// Shows the effects on a track, or on the whole song. Asking again closes them.
+    func openEffects(on track: UUID?) {
+        guard transport != .recording else { return }
+        if panel == .effects(track) { panel = nil; return }
+        if let track { selectedTrack = track }
+        panel = .effects(track)
+    }
 
     /// Settings that undo shouldn't touch, like the metronome.
     private func adjust(_ change: (inout Project) -> Void) {
@@ -569,10 +589,18 @@ final class StudioModel {
         for track in project.tracks { levels[track.id] = decay(levels[track.id], renderer.takeLevel(track: track.id)) }
         masterLevel = decay(masterLevel, renderer.takeMasterLevel())
 
-        if transport == .recording { tickRecording(now) } else if project.loop?.isOn != true, playStart < project.end, now > project.end + 24_000 {
+        if transport == .recording { tickRecording(now) } else if project.loop?.isOn != true, playStart < project.end, isOver(now) {
             stop()
             playhead = playStart
         }
+    }
+
+    /// Past the last clip, with echoes and reverb given time to die away.
+    private func isOver(_ now: Int64) -> Bool {
+        guard now > project.end + 24_000 else { lastHeard = now; return false }
+        if max(masterLevel.left, masterLevel.right) > 0.001 { lastHeard = now }
+        // A slow echo can be silent for a couple of seconds between repeats.
+        return now > project.end + project.tail || now > lastHeard + 130_000
     }
 
     private func tickRecording(_ now: Int64) {

@@ -65,6 +65,7 @@ enum DemoSong {
             guard let id = project.addTrack(name: part.name), let t = project.trackIndex(id) else { continue }
             project.tracks[t].pan = part.pan; project.tracks[t].volume = part.volume
             project.tracks[t].isMuted = part.name == "Tape loop"
+            if part.name.hasPrefix("Acoustic") { project.tracks[t].effects = EffectPreset.all[0].make() }
             for (start, length) in part.clips {
                 let file = folder.newAudioName(part.name)
                 guard let writer = try? WavWriter(url: folder.audioURL(file), channels: 1) else { continue }

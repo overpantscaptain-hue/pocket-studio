@@ -1,6 +1,6 @@
 name: Build
 on:
-  push: { branches: [main] }
+  push: { branches: [main, sound-character] }
   workflow_dispatch:
 concurrency: { group: "build-${{ github.ref }}", cancel-in-progress: true }
 permissions: { contents: read }
@@ -43,7 +43,7 @@ jobs:
       matrix:
         include:
           - { part: screens, only: "testEveryScreen testSwipingTheTrackPanel testSlowSoundKeepsNobodyWaiting" }
-          - { part: recording, only: "testRecordUndoAndReopen testLoopRecordingKeepsTakes" }
+          - { part: recording, only: "testRecordUndoAndReopen testLoopRecordingKeepsTakes testMixerAndEffects" }
           - { part: editing, only: "testEditingClips testReverseAndSpeed testExport" }
     steps:
       - uses: actions/checkout@v7

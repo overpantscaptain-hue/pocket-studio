@@ -138,7 +138,10 @@ struct Knob: View {
     var value: Float
     var range: ClosedRange<Float>
     var reset: Float
+    /// Where the lit part starts, if not at the resting place.
+    var origin: Float?
     var size: CGFloat = 25
+    var showsTag = true
     var label: (Float) -> String
     var onChange: (Float) -> Void
     var onEnd: () -> Void = {}
@@ -148,7 +151,7 @@ struct Knob: View {
     private func fraction(_ v: Float) -> Double { Double((v - range.lowerBound) / (range.upperBound - range.lowerBound)) }
 
     var body: some View {
-        let now = fraction(value), home = fraction(reset)
+        let now = fraction(value), home = fraction(origin ?? reset)
         ZStack {
             arc(0, 1).stroke(Theme.well, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
             if abs(now - home) > 0.001 {
@@ -161,7 +164,7 @@ struct Knob: View {
                 .rotationEffect(.degrees(-135 + 270 * now))
         }
         .frame(width: size, height: size)
-        .frame(width: 34, height: 32)
+        .frame(width: size + 9, height: size + 7)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { onChange(reset); onEnd() }
         .gesture(
@@ -172,7 +175,7 @@ struct Knob: View {
                 onChange(range.lowerBound + Float(now) * (range.upperBound - range.lowerBound))
             } onEnd: { drag = nil; onEnd() }
         )
-        .overlay(alignment: .top) { if drag != nil { ValueTag(text: label(value)) } }
+        .overlay(alignment: .top) { if showsTag, drag != nil { ValueTag(text: label(value)) } }
         .sensoryFeedback(.selection, trigger: drag != nil && value == reset)
         .accessibilityElement()
         .accessibilityLabel(title)
@@ -221,7 +224,7 @@ struct SlideControl: View {
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { onChange(notch); onEnd() }
             .gesture(
-                ControlDrag(sidewaysOnly: true) {
+                ControlDrag(direction: .sideways) {
                     drag = NotchedDrag(from: position, notch: notch, width: 0.012)
                 } onMove: { step in
                     if let now = drag?.move(by: step.width / travel) { onChange(now) }
@@ -253,6 +256,63 @@ struct Fader: View {
         SlideControl(title: title, position: gain == 1 ? unity : Double(FaderLaw.position(gain)), notch: unity, label: "\(FaderLaw.label(gain)) dB",
                      onChange: { onChange($0 == unity ? 1 : FaderLaw.gain(Float($0))) }, onEnd: onEnd)
     }
+}
+
+/// An upright fader with a scale beside it, resting at 0 dB.
+struct TallFader: View {
+    static let cap: CGFloat = 24
+    var title: String
+    var gain: Float
+    var onChange: (Float) -> Void
+    var onEnd: () -> Void = {}
+
+    @State private var drag: NotchedDrag?
+
+    var body: some View {
+        let unity = CGFloat(FaderLaw.position(1)), position = gain == 1 ? unity : CGFloat(FaderLaw.position(gain))
+        GeometryReader { geo in
+            let travel = max(1, geo.size.height - Self.cap), center = geo.size.width - 16
+            ZStack(alignment: .topLeading) {
+                Canvas { context, size in
+                    context.fill(Path(roundedRect: CGRect(x: center - 2, y: Self.cap / 2 - 2, width: 4, height: travel + 4), cornerRadius: 2), with: .color(Theme.well))
+                    for db: Float in [6, 0, -6, -12, -24, -48] {
+                        let y = Self.cap / 2 + (1 - CGFloat(FaderLaw.position(pow(10, db / 20)))) * travel
+                        context.fill(Path(CGRect(x: center - 13, y: y - 0.5, width: 8, height: 1)), with: .color(db == 0 ? Theme.secondary : Theme.tertiary.opacity(0.5)))
+                        context.draw(Text("\(abs(Int(db)))").font(.system(size: 8, weight: .medium).monospacedDigit()).foregroundStyle(db == 0 ? Theme.secondary : Theme.tertiary),
+                                     at: CGPoint(x: center - 16, y: y), anchor: .trailing)
+                    }
+                }
+                RoundedRectangle(cornerRadius: 3.5)
+                    .fill(LinearGradient(colors: [Color(hex: 0xE0E2E5), Color(hex: 0xB4B8BE), Color(hex: 0x8E9399)], startPoint: .top, endPoint: .bottom))
+                    .overlay(Rectangle().fill(Theme.surface).frame(height: 2))
+                    .frame(width: 28, height: Self.cap)
+                    .shadow(color: .black.opacity(0.7), radius: 2, y: 2)
+                    .offset(x: center - 14, y: (1 - position) * travel)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { onChange(1); onEnd() }
+            .gesture(
+                ControlDrag(direction: .upAndDown) {
+                    drag = NotchedDrag(from: position, notch: unity, width: 0.014)
+                } onMove: { step in
+                    if let now = drag?.move(by: -step.height / travel) { onChange(now == unity ? 1 : FaderLaw.gain(Float(now))) }
+                } onEnd: { drag = nil; onEnd() }
+            )
+        }
+        .sensoryFeedback(.selection, trigger: drag != nil && gain == 1)
+        .accessibilityElement()
+        .accessibilityLabel(title)
+        .accessibilityValue("\(FaderLaw.label(gain)) dB")
+        .accessibilityAdjustableAction { way in
+            onChange(FaderLaw.gain(Float(min(max(position + (way == .increment ? 0.05 : -0.05), 0), 1))))
+            onEnd()
+        }
+    }
+}
+
+func panLabel(_ pan: Float) -> String {
+    let n = Int((abs(pan) * 100).rounded())
+    return n == 0 ? "Center" : "\(pan < 0 ? "L" : "R")\(n)"
 }
 
 /// Speed and pitch together, in semitones.

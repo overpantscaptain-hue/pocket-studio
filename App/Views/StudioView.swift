@@ -3,23 +3,22 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct StudioView: View {
-    enum Panel { case tempo, tuner, sound, export }
+    typealias Panel = StudioModel.Panel
 
     @Bindable var model: StudioModel
     var onClose: () async -> Void
 
-    @State private var panel: Panel?
     @State private var isImporting = false
     @State private var isClosing = false
 
-    private var showsDock: Bool { model.selectedClip != nil && model.transport != .recording }
+    private var showsDock: Bool { model.selectedClip != nil && model.transport != .recording && !model.isMixing }
 
     var body: some View {
         VStack(spacing: 0) {
-            TransportBar(model: model, panel: panel, onPanel: toggle, onImport: { isImporting = true }) {
+            TransportBar(model: model, panel: model.panel, onPanel: toggle, onImport: { isImporting = true }) {
                 guard !isClosing else { return }
                 isClosing = true
-                panel = nil
+                model.panel = nil
                 Task { await onClose() }
             }
             ZStack(alignment: .trailing) {
@@ -28,11 +27,18 @@ struct StudioView: View {
                         .ignoresSafeArea(.container, edges: [.trailing, .bottom])
                     if showsDock { ClipDock(model: model).transition(.move(edge: .bottom)) }
                 }
-                if let panel { sidePanel(panel).transition(.move(edge: .trailing)) }
+                // Kept over the song instead of in its place, so the song stays scrolled where it was.
+                .accessibilityHidden(model.isMixing)
+                if model.isMixing {
+                    Mixer(model: model).padding(.trailing, model.panel == nil ? 0 : sidePanelWidth)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if let panel = model.panel { sidePanel(panel).transition(.move(edge: .trailing)) }
             }
         }
         .animation(.snappy(duration: 0.22), value: showsDock)
-        .animation(.snappy(duration: 0.24), value: panel)
+        .animation(.snappy(duration: 0.24), value: model.panel)
+        .animation(.snappy(duration: 0.24), value: model.isMixing)
         .background(Theme.lane, ignoresSafeAreaEdges: .all)
         .overlay {
             if let busy = model.busy {
@@ -42,7 +48,7 @@ struct StudioView: View {
             }
         }
         .onAppear { model.appear() }
-        .onChange(of: model.transport) { if model.transport == .recording { panel = nil } }
+        .onChange(of: model.transport) { if model.transport == .recording { model.panel = nil } }
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.audio]) { result in
             switch result {
             case .success(let url): Task { await model.importAudio(url) }
@@ -55,16 +61,17 @@ struct StudioView: View {
 
     private func toggle(_ new: Panel) {
         if new == .tuner { model.stop() }
-        panel = panel == new ? nil : new
+        model.panel = model.panel == new ? nil : new
     }
 
     @ViewBuilder private func sidePanel(_ panel: Panel) -> some View {
-        let close = { self.panel = nil }
+        let close = { model.panel = nil }
         switch panel {
         case .tempo: TempoPanel(model: model, onClose: close)
         case .tuner: TunerPanel(audio: model.audio, onClose: close)
         case .sound: SoundPanel(model: model, onClose: close)
         case .export: ExportPanel(model: model, onClose: close)
+        case .effects(let track): EffectsPanel(model: model, track: track, onClose: close)
         }
     }
 }
@@ -98,13 +105,14 @@ private struct TransportBar: View {
                 Button("Metronome", systemImage: "metronome", action: model.toggleMetronome).buttonStyle(ToolbarIconStyle(isOn: model.project.metronome))
                 Button("Headphones and mic", systemImage: model.audio.output == .speaker ? "speaker.wave.2" : "headphones") { onPanel(.sound) }
                     .buttonStyle(ToolbarIconStyle(isOn: panel == .sound || model.audio.isMonitoring)).disabled(isRecording)
-                Button("Tuner", systemImage: "tuningfork") { onPanel(.tuner) }.buttonStyle(ToolbarIconStyle(isOn: panel == .tuner)).disabled(isRecording)
+                Button("Mixer", systemImage: "slider.vertical.3") { model.isMixing.toggle() }.buttonStyle(ToolbarIconStyle(isOn: model.isMixing))
                 Menu {
+                    Button("Tuner", systemImage: "tuningfork") { onPanel(.tuner) }
                     Button("Import audio", systemImage: "square.and.arrow.down", action: onImport)
                     Button("Export song", systemImage: "square.and.arrow.up") { onPanel(.export) }
                     SnapPicker(model: model).pickerStyle(.menu)
                 } label: { Image(systemName: "ellipsis") }
-                    .buttonStyle(ToolbarIconStyle(isOn: panel == .export)).disabled(isRecording)
+                    .buttonStyle(ToolbarIconStyle(isOn: panel == .export || panel == .tuner)).disabled(isRecording)
                     .accessibilityLabel("More")
             }
         }
@@ -245,6 +253,9 @@ private struct ClipDock: View {
                 SplitTool(model: model)
                 DockTool("Duplicate", "plus.square.on.square", label: "Duplicate clip") { model.duplicateSelectedClip() }
                 DockTool("Volume", "speaker.wave.2", label: "Clip volume") { page = .volume }
+                if let track = model.project.clip(model.selectedClip).map({ model.project.tracks[$0.track] }) {
+                    DockTool("Effects", "dial.medium", label: "Effects on this track", tint: track.effects.isEmpty ? Theme.text : Theme.accent) { model.openEffects(on: track.id) }
+                }
                 DockTool("Speed", "gauge.with.dots.needle.50percent", label: "Clip speed", tint: clip.semitones == 0 ? Theme.text : Theme.accent) { page = .speed }
                 DockTool("Reverse", "arrow.uturn.left", label: "Reverse clip", tint: clip.isReversed ? Theme.accent : Theme.text) { model.processSelectedClip(flip: true) }
                     .accessibilityAddTraits(clip.isReversed ? .isSelected : [])

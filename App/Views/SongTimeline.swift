@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The track panel shows icons only, or every control when it's swiped open.
 private let railWidth: CGFloat = 60
-private let controlsWidth: CGFloat = 200
+private let controlsWidth: CGFloat = 212
 private let laneHeight: CGFloat = 63
 private let newTrackHeight: CGFloat = 44
 private let rulerHeight: CGFloat = 25
@@ -601,7 +601,7 @@ private struct TrackHeader: View {
     private func select() { if !isRecording { model.selectedTrack = track.id } }
 
     private func change(_ edit: @escaping (inout Track) -> Void) {
-        model.edit { p in if let t = p.trackIndex(track.id) { edit(&p.tracks[t]) } }
+        model.editTrack(track.id, nil, edit)
     }
 
     /// Icons only: tap to pick the track, hold for its options.
@@ -624,6 +624,7 @@ private struct TrackHeader: View {
                 HStack(spacing: 2) {
                     if track.isMuted { badge("M", Theme.blue) }
                     if track.isSoloed { badge("S", Theme.yellow) }
+                    if track.effects.contains(where: \.isOn) { badge("FX", Theme.accent) }
                 }
                 .padding(.top, 4).padding(.leading, 2)
             }
@@ -646,7 +647,7 @@ private struct TrackHeader: View {
 
     private func badge(_ letter: String, _ color: Color) -> some View {
         Text(letter).font(.system(size: 8, weight: .heavy)).foregroundStyle(Theme.background)
-            .frame(width: 12, height: 11).background(color, in: .rect(cornerRadius: 2.5))
+            .frame(width: letter.count > 1 ? 16 : 12, height: 11).background(color, in: .rect(cornerRadius: 2.5))
     }
 
     private var controls: some View {
@@ -658,22 +659,23 @@ private struct TrackHeader: View {
                     Button("R") { model.selectedTrack = track.id }
                         .buttonStyle(TrackSwitchStyle(color: isSelected ? Theme.red : nil)).disabled(isRecording)
                         .accessibilityLabel("Record to \(track.name)").accessibilityAddTraits(isSelected ? .isSelected : [])
-                    Button("M") { model.edit { p in if let t = p.trackIndex(track.id) { p.tracks[t].isMuted.toggle() } } }
+                    Button("M") { change { $0.isMuted.toggle() } }
                         .buttonStyle(TrackSwitchStyle(color: track.isMuted ? Theme.blue : nil))
                         .accessibilityLabel("Mute \(track.name)").accessibilityAddTraits(track.isMuted ? .isSelected : [])
-                    Button("S") { model.edit { p in if let t = p.trackIndex(track.id) { p.tracks[t].isSoloed.toggle() } } }
+                    Button("S") { change { $0.isSoloed.toggle() } }
                         .buttonStyle(TrackSwitchStyle(color: track.isSoloed ? Theme.yellow : nil))
                         .accessibilityLabel("Solo \(track.name)").accessibilityAddTraits(track.isSoloed ? .isSelected : [])
                 }
                 HStack(spacing: 6) {
                     Fader(title: "Volume for \(track.name)", gain: track.volume) { gain in
-                        model.edit("volume \(track.id)") { p in if let t = p.trackIndex(track.id) { p.tracks[t].volume = gain } }
+                        model.editTrack(track.id, "volume \(track.id)") { $0.volume = gain }
                     } onEnd: { model.endGesture() }
                     Knob(title: "Pan for \(track.name)", value: track.pan, range: -1...1, reset: 0, label: panLabel) { value in
-                        model.edit("pan \(track.id)") { p in
-                            if let t = p.trackIndex(track.id) { p.tracks[t].pan = value }
-                        }
+                        model.editTrack(track.id, "pan \(track.id)") { $0.pan = value }
                     } onEnd: { model.endGesture() }
+                    Button("FX") { model.openEffects(on: track.id) }
+                        .buttonStyle(TrackSwitchStyle(color: track.effects.contains(where: \.isOn) ? Theme.accent : nil)).disabled(isRecording)
+                        .accessibilityLabel("Effects on \(track.name)")
                 }
             }
             .padding(.leading, 9).padding(.trailing, 5)
@@ -694,6 +696,7 @@ private struct TrackHeader: View {
     }
 
     @ViewBuilder private var options: some View {
+        Button("Effects", systemImage: "dial.medium") { model.openEffects(on: track.id) }
         Button("Rename", systemImage: "pencil") { name = track.name; isRenaming = true }
         Picker("Change icon", systemImage: TrackIcon(track).symbol, selection: Binding(get: { TrackIcon(track) }, set: { new in change { $0.icon = new.rawValue } })) {
             ForEach(TrackIcon.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol) }
@@ -701,15 +704,10 @@ private struct TrackHeader: View {
         .pickerStyle(.menu)
         Button("Delete track", systemImage: "trash", role: .destructive) { isDeleting = true }
     }
-
-    private func panLabel(_ pan: Float) -> String {
-        let n = Int((abs(pan) * 100).rounded())
-        return n == 0 ? "Center" : "\(pan < 0 ? "L" : "R")\(n)"
-    }
 }
 
 /// Split out so that moving meters redraw only themselves, not the whole header.
-private struct TrackMeter: View {
+struct TrackMeter: View {
     var model: StudioModel
     var track: UUID
 

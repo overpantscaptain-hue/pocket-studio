@@ -240,7 +240,59 @@ final class WalkthroughTests: XCTestCase {
         tap("Deselect clip")
         tap("Tempo and time signature"); sleep(1); snap("05 tempo"); tap("Close panel")
         tap("Headphones and mic"); sleep(1); snap("06 headphones"); tap("Close panel")
-        tap("Tuner"); allowMicIfAsked(); sleep(1); snap("07 tuner"); tap("Close panel")
+        tap("More"); tap("Tuner"); allowMicIfAsked(); sleep(1); snap("07 tuner"); tap("Close panel")
+    }
+
+    private func value(_ name: String) -> String? { app.descendants(matching: .any)[name].firstMatch.value as? String }
+
+    func testMixerAndEffects() {
+        openDemo()
+        showTrackControls(false)
+        tap("Mixer"); sleep(1); snap("26 mixer")
+        // Faders go up and down here.
+        let level = value("Volume for Vocal")
+        drag("Volume for Vocal", by: 0, 50)
+        XCTAssertNotEqual(value("Volume for Vocal"), level, "The fader should move")
+        let master = value("Volume for the whole song")
+        drag("Volume for the whole song", by: 0, 30)
+        XCTAssertNotEqual(value("Volume for the whole song"), master)
+        tap("Undo"); sleep(1)
+        XCTAssertEqual(value("Volume for the whole song"), master, "One undo for the whole drag")
+
+        tap("Effects on Vocal"); sleep(1); snap("27 choosing effects")
+        tap("Tape"); sleep(1)
+        let wow = value("Wow")
+        XCTAssertNotNil(wow, "Its knobs should show right away")
+        drag("Wow", by: 0, -40)
+        XCTAssertNotEqual(value("Wow"), wow, "The knob should turn")
+        snap("28 tape")
+        tap("Add effect"); tap("Reverb"); sleep(1)
+        tap("Huge"); sleep(1); snap("29 reverb")
+        tap("Options for Reverb"); tap("Move up"); sleep(1)
+        XCTAssertEqual(value("Effects on Vocal"), "Reverb, Tape")
+        tap("Reverb on"); sleep(1)
+        XCTAssertEqual(value("Effects on Vocal"), "Reverb, off, Tape")
+        tap("Presets"); sleep(1); snap("30 presets"); tap("Rotten disc"); sleep(1)
+        XCTAssertEqual(value("Effects on Vocal"), "Chorus, Reverb, Bitcrusher, Disc rot")
+        tap("Open Disc rot"); sleep(1); snap("31 disc rot")
+
+        // Effects on everything, while it plays.
+        tap("Effects on the whole song"); sleep(1); tap("Tape echo"); sleep(1); snap("32 echo")
+        tap("Loop"); tap("Play"); sleep(3)
+        drag("Repeats", by: 0, -30)
+        snap("33 playing in the mixer")
+        XCTAssertTrue(app.buttons["Stop"].exists, "It should still be playing")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        tap("Stop"); tap("Close panel"); sleep(1); tap("Mixer"); sleep(1)
+
+        // The same effects can be reached from a clip and from the track's controls.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.56)).tap()
+        tap("Effects on this track"); sleep(1); snap("34 effects from a clip")
+        XCTAssertTrue(app.buttons["Close Chorus"].exists || app.buttons["Open Chorus"].exists)
+        tap("Close panel"); tap("Deselect clip")
+        showTrackControls(true); snap("35 track controls")
+        tap("Effects on Vocal")
+        XCTAssertTrue(app.buttons["Options for Disc rot"].waitForExistence(timeout: 5))
     }
 
     func testExport() {

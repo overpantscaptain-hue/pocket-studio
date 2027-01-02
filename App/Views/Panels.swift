@@ -1,8 +1,10 @@
 import StudioCore
 import SwiftUI
 
+let sidePanelWidth: CGFloat = 308
+
 /// A panel that slides in beside the timeline, so you can see the song while you change it.
-private struct SidePanel<Content: View>: View {
+struct SidePanel<Content: View>: View {
     var title: String
     var onClose: () -> Void
     @ViewBuilder var content: Content
@@ -18,7 +20,7 @@ private struct SidePanel<Content: View>: View {
             ScrollView { content.padding(.bottom, 24) }.scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden)
         }
         .padding(.leading, 18).padding(.trailing, 12)
-        .frame(width: 308)
+        .frame(width: sidePanelWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .background { Theme.surface.shadow(color: .black.opacity(0.5), radius: 20).ignoresSafeArea(edges: [.trailing, .bottom]) }
         .overlay(alignment: .leading) { Rectangle().fill(.black).frame(width: 1).ignoresSafeArea(edges: .bottom) }
@@ -102,7 +104,7 @@ struct TempoPanel: View {
     }
 }
 
-private struct MenuValue: View {
+struct MenuValue: View {
     var text: String
     var body: some View {
         HStack(spacing: 5) {

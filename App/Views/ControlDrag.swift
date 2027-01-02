@@ -4,8 +4,9 @@ import UIKit.UIGestureRecognizerSubclass
 /// Dragging a fader or knob. It takes the touch within a few points, before the scrolling list around it
 /// can, and reports movement from that moment on, so the control never lags behind and then jumps.
 struct ControlDrag: UIGestureRecognizerRepresentable {
-    /// A fader leaves up-and-down movement to the list. A knob uses both.
-    var sidewaysOnly = false
+    enum Direction { case any, sideways, upAndDown }
+    /// A fader leaves movement across it to the list it's in. A knob uses both.
+    var direction = Direction.any
     var onBegin: () -> Void
     /// Points moved since the last call. Slow movement counts for less, for fine adjustments.
     var onMove: (CGSize) -> Void
@@ -13,7 +14,7 @@ struct ControlDrag: UIGestureRecognizerRepresentable {
 
     func makeUIGestureRecognizer(context: Context) -> Recognizer {
         let recognizer = Recognizer()
-        recognizer.sidewaysOnly = sidewaysOnly
+        recognizer.direction = direction
         return recognizer
     }
 
@@ -28,7 +29,7 @@ struct ControlDrag: UIGestureRecognizerRepresentable {
     }
 
     final class Recognizer: UIGestureRecognizer {
-        var sidewaysOnly = false
+        var direction = Direction.any
         /// A second finger means you're zooming, not dragging.
         var leavesPinchesAlone = false
         private(set) var step = CGSize.zero
@@ -56,7 +57,8 @@ struct ControlDrag: UIGestureRecognizerRepresentable {
             if state == .possible {
                 if leavesPinchesAlone, (event.allTouches?.count ?? 1) > 1 { state = .failed; return }
                 guard max(abs(dx), abs(dy)) >= threshold else { return }
-                if sidewaysOnly, abs(dy) > abs(dx) { state = .failed; return }
+                if direction == .sideways, abs(dy) > abs(dx) { state = .failed; return }
+                if direction == .upAndDown, abs(dx) > abs(dy) { state = .failed; return }
                 last = now; lastTime = finger.timestamp; place = now
                 state = .began
                 return

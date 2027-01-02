@@ -231,7 +231,7 @@ extension Project {
     }
 
     /// How long the effects ring on after the last clip, in frames of the song.
-    var tail: Int64 {
+    public var tail: Int64 {
         let longest = tracks.filter { isAudible($0) && !$0.clips.isEmpty }.map { $0.effects.reduce(0) { $0 + $1.tail(tempo) } }.max() ?? 0
         return frames(seconds: min(longest + masterEffects.reduce(0) { $0 + $1.tail(tempo) }, 20))
     }
