@@ -526,8 +526,7 @@ private struct TrackHeader: View {
                     } onEnd: { model.endGesture() }
                     Knob(title: "Pan for \(track.name)", value: track.pan, range: -1...1, reset: 0, label: panLabel) { value in
                         model.edit("pan \(track.id)") { p in
-                            // A small notch makes center easy to find.
-                            if let t = p.trackIndex(track.id) { p.tracks[t].pan = abs(value) < 0.05 ? 0 : value }
+                            if let t = p.trackIndex(track.id) { p.tracks[t].pan = value }
                         }
                     } onEnd: { model.endGesture() }
                 }

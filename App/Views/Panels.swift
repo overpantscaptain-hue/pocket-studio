@@ -50,7 +50,6 @@ struct TempoPanel: View {
                     Button("Tap") { if let bpm = tap.tap(at: ProcessInfo.processInfo.systemUptime) { set(bpm) } }.buttonStyle(FlatButtonStyle())
                 }
                 .frame(height: 44)
-                Text("Set this first. It won't stretch audio you already have.").panelNote()
 
                 Text("Time signature").panelHeading()
                 ForEach(tempo.changes, id: \.bar) { change in

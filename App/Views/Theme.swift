@@ -143,7 +143,7 @@ struct Knob: View {
     var onChange: (Float) -> Void
     var onEnd: () -> Void = {}
 
-    @State private var start: Float?
+    @State private var drag: NotchedDrag?
 
     private func fraction(_ v: Float) -> Double { Double((v - range.lowerBound) / (range.upperBound - range.lowerBound)) }
 
@@ -165,17 +165,15 @@ struct Knob: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { onChange(reset); onEnd() }
         .gesture(
-            DragGesture(minimumDistance: 2)
-                .onChanged { drag in
-                    let from = start ?? value
-                    start = from
-                    let travel = Float((drag.translation.width - drag.translation.height) / 140) * (range.upperBound - range.lowerBound)
-                    onChange(min(max(from + travel, range.lowerBound), range.upperBound))
-                }
-                .onEnded { _ in start = nil; onEnd() }
+            ControlDrag {
+                drag = NotchedDrag(from: CGFloat(fraction(value)), notch: CGFloat(fraction(reset)), width: 0.02)
+            } onMove: { step in
+                guard let now = drag?.move(by: (step.width - step.height) / 140) else { return }
+                onChange(range.lowerBound + Float(now) * (range.upperBound - range.lowerBound))
+            } onEnd: { drag = nil; onEnd() }
         )
-        .overlay(alignment: .top) { if start != nil { ValueTag(text: label(value)) } }
-        .sensoryFeedback(.selection, trigger: start != nil && value == reset)
+        .overlay(alignment: .top) { if drag != nil { ValueTag(text: label(value)) } }
+        .sensoryFeedback(.selection, trigger: drag != nil && value == reset)
         .accessibilityElement()
         .accessibilityLabel(title)
         .accessibilityValue(label(value))
@@ -198,7 +196,7 @@ struct Fader: View {
     var onChange: (Float) -> Void
     var onEnd: () -> Void = {}
 
-    @State private var start: Float?
+    @State private var drag: NotchedDrag?
 
     var body: some View {
         GeometryReader { geo in
@@ -220,20 +218,17 @@ struct Fader: View {
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { onChange(1); onEnd() }
             .gesture(
-                DragGesture(minimumDistance: 2)
-                    .onChanged { drag in
-                        let from = start ?? Float(position)
-                        start = from
-                        let new = FaderLaw.gain(from + Float(drag.translation.width / travel))
-                        // A small notch makes 0 dB easy to find.
-                        onChange(abs(new - 1) < 0.03 ? 1 : new)
-                    }
-                    .onEnded { _ in start = nil; onEnd() }
+                ControlDrag(sidewaysOnly: true) {
+                    drag = NotchedDrag(from: position, notch: unity, width: 0.012)
+                } onMove: { step in
+                    guard let now = drag?.move(by: step.width / travel) else { return }
+                    onChange(now == unity ? 1 : FaderLaw.gain(Float(now)))
+                } onEnd: { drag = nil; onEnd() }
             )
-            .overlay(alignment: .top) { if start != nil { ValueTag(text: "\(FaderLaw.label(gain)) dB") } }
+            .overlay(alignment: .top) { if drag != nil { ValueTag(text: "\(FaderLaw.label(gain)) dB") } }
         }
         .frame(height: 32)
-        .sensoryFeedback(.selection, trigger: start != nil && gain == 1)
+        .sensoryFeedback(.selection, trigger: drag != nil && gain == 1)
         .accessibilityElement()
         .accessibilityLabel(title)
         .accessibilityValue("\(FaderLaw.label(gain)) decibels")
