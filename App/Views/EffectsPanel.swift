@@ -63,7 +63,7 @@ struct EffectsPanel: View {
         var symbol: String?
         var body: some View {
             HStack(spacing: 7) {
-                if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent).frame(width: 18) }
+                if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent).frame(width: 18).accessibilityHidden(true) }
                 Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
             }
@@ -110,7 +110,7 @@ struct EffectsPanel: View {
     private struct MenuButton: View {
         var title: String, symbol: String
         var body: some View {
-            HStack(spacing: 6) { Image(systemName: symbol).font(.system(size: 10, weight: .bold)); Text(title) }
+            HStack(spacing: 6) { Image(systemName: symbol).font(.system(size: 10, weight: .bold)).accessibilityHidden(true); Text(title) }
                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
                 .frame(maxWidth: .infinity, minHeight: 34).background(Theme.control, in: .rect(cornerRadius: 7)).contentShape(Rectangle())
         }
