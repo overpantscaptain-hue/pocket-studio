@@ -301,6 +301,30 @@ private func strum(_ i: Int) -> Float {
         #expect(back.tracks == p.tracks && back.masterEffects == p.masterEffects)
     }
 
+    /// Turning knobs, switching, adding, reordering and removing effects while the song plays on another thread.
+    @Test func survivesEditsWhilePlaying() {
+        var (p, s) = song(EffectPreset.all[1].make(), seconds: 1, master: EffectPreset.all[2].make(), sound: strum)
+        p.loop = LoopRegion(isOn: true, start: 0, end: 40_000)
+        let r = Renderer(), done = DispatchSemaphore(value: 0)
+        r.load(p, sources: s, metronome: false)
+        r.play(from: 0)
+        Thread { for _ in 0..<12 { let out = run(r, 48_000); #expect(out.l.allSatisfy { $0.isFinite }) }; done.signal() }.start()
+        var dice = SystemRandomNumberGenerator(), edits = 0
+        while done.wait(timeout: .now() + .milliseconds(1)) == .timedOut {
+            switch Int.random(in: 0..<6, using: &dice) {
+            case 0: p.tracks[0].effects.shuffle()
+            case 1: p.tracks[0].effects[0].isOn.toggle()
+            case 2: if p.tracks[0].effects.count < 8 { p.tracks[0].effects.append(Effect(.reverb, ["type": Float(edits % 4)])) }
+            case 3: if p.tracks[0].effects.count > 1 { p.tracks[0].effects.removeLast() }
+            case 4: swap(&p.tracks[0].effects, &p.masterEffects)
+            default: for k in p.masterEffects[0].kind.parameters { p.masterEffects[0][k.key] = k.value(at: Double.random(in: 0...1)) }
+            }
+            r.load(p, sources: s, metronome: false)
+            edits += 1
+        }
+        #expect(edits > 20)
+    }
+
     /// Prints how hard each effect works. One second of sound should take a small fraction of a second.
     @Test func howMuchWorkEachEffectIs() {
         for kind in EffectKind.allCases {
