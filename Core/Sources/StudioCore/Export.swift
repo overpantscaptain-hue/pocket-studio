@@ -14,10 +14,10 @@ public enum Exporter {
         let renderer = Renderer()
         renderer.load(project, sources: sources, metronome: false, useLoop: false)
         renderer.play(from: 0)
-        let least = Int64((Double(project.end) / project.rate).rounded(.up)) + frames(seconds: 0.5)
+        let end = Int64((Double(project.end) / project.rate).rounded(.up)), least = end + frames(seconds: 0.5)
         let total = max(least, Int64((Double(project.end + project.tail) / project.rate).rounded(.up)))
         // If something is still sounding at the very end, such as hiss, it fades instead of stopping dead.
-        let fade = total > least ? frames(seconds: 1) : 0
+        let fade = min(frames(seconds: 1), total - end)
         var quiet: Int64 = 0
         let block = 4096
         var left = [Float](repeating: 0, count: block), right = left
