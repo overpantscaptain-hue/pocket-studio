@@ -24,7 +24,7 @@ struct Mixer: View {
                 .onAppear { reader.scrollTo(model.selectedTrack) }
                 .onChange(of: model.selectedTrack) { withAnimation(.snappy(duration: 0.25)) { reader.scrollTo(model.selectedTrack) } }
             }
-            Rectangle().fill(.black).frame(width: 2)
+            Rectangle().fill(.black).frame(width: 2).ignoresSafeArea(edges: .bottom)
             MasterStrip(model: model)
         }
         .background(Theme.lane, ignoresSafeAreaEdges: .all)
@@ -75,9 +75,12 @@ private struct MasterStrip: View {
     var body: some View {
         VStack(spacing: 0) {
             EffectSlots(title: "Effects on the whole song", effects: model.project.masterEffects, isOpen: model.panel == .effects(nil)) { model.openEffects(on: nil) }
+            // Empty where tracks have pan, mute and solo, so every fader lines up.
+            Color.clear.frame(height: 36)
             Level(title: "Volume for the whole song", gain: model.project.masterVolume) { gain in
                 model.edit("master volume") { $0.masterVolume = gain }
             } onEnd: { model.endGesture() } meter: { SongMeter(model: model) }
+            Color.clear.frame(height: 30)
             StripName(name: "Master", color: Theme.text, isLit: true)
         }
         .frame(width: 88)
