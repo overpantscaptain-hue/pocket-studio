@@ -69,6 +69,65 @@ final class WalkthroughTests: XCTestCase {
         XCTAssertTrue(app.buttons["Mute Vocal"].exists, "The panel should stay open")
     }
 
+    private var clipInfo: String { app.staticTexts["clip info"].firstMatch.label }
+
+    private func drag(_ name: String, by x: CGFloat, _ y: CGFloat = 0) {
+        let part = app.descendants(matching: .any)[name].firstMatch
+        XCTAssertTrue(part.waitForExistence(timeout: 5), "Nothing called \(name)")
+        let from = part.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: x, dy: y)))
+        sleep(1)
+    }
+
+    func testEditingClips() {
+        openDemo()
+        showTrackControls(false)
+        // Select the first clip, tap it again to put the playhead there, and cut.
+        let spot = app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.24))
+        spot.tap()
+        XCTAssertTrue(app.buttons["Split clip at playhead"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Split clip at playhead"].isEnabled, "Nothing to split at the very start")
+        let whole = clipInfo
+        sleep(1)
+        spot.tap(); sleep(1)
+        tap("Split clip at playhead"); sleep(1)
+        let right = clipInfo
+        XCTAssertNotEqual(right, whole, "The right half should be selected")
+        snap("13 split")
+        // Pull the right half over the left, which crossfades them.
+        let inRight = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.24))
+        inRight.press(forDuration: 0.05, thenDragTo: inRight.withOffset(CGVector(dx: -95, dy: 0)))
+        sleep(1)
+        XCTAssertNotEqual(clipInfo, right, "Dragging should move the clip")
+        snap("14 crossfade")
+        tap("Undo"); sleep(1)
+        tap("Undo"); sleep(1)
+        XCTAssertFalse(app.buttons["Undo"].isEnabled, "One undo each for the move and the split")
+        if app.buttons["Deselect clip"].exists { tap("Deselect clip") }
+
+        // The vocal fits on the screen, so its handles are all in reach.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.56)).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Clip Vocal"].firstMatch.waitForExistence(timeout: 5), "The vocal should be selected")
+        let fade = app.descendants(matching: .any)["Fade in"].firstMatch
+        let noFade = fade.value as? String
+        drag("Fade in", by: 90)
+        XCTAssertNotEqual(fade.value as? String, noFade)
+        let long = clipInfo
+        drag("Clip end", by: -80)
+        XCTAssertNotEqual(clipInfo, long, "Trimming should shorten the clip")
+        drag("Fade out", by: -60)
+        snap("15 fades")
+        tap("Clip volume"); sleep(1); snap("16 clip volume"); tap("Close clip volume")
+        let original = clipInfo
+        tap("Duplicate clip"); sleep(1)
+        XCTAssertNotEqual(clipInfo, original, "The copy should be selected")
+        snap("17 duplicate")
+        // Down one track.
+        drag("Clip Vocal", by: 0, 63)
+        snap("18 moved down")
+        tap("Snap"); sleep(1); snap("19 snap")
+    }
+
     func testEveryScreen() {
         snap("01 songs")
         openDemo()

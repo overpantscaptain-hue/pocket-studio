@@ -1,6 +1,6 @@
 name: Build
 on:
-  push: { branches: [main] }
+  push: { branches: [main, editing] }
   workflow_dispatch:
 concurrency: { group: "build-${{ github.ref }}", cancel-in-progress: true }
 permissions: { contents: read }
@@ -42,9 +42,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: screens, skip: "testRecordUndoAndReopen testSwipingTheTrackPanel testExport" }
-          - { part: recording, skip: "testEveryScreen testSwipingTheTrackPanel testExport" }
-          - { part: panel, skip: "testEveryScreen testRecordUndoAndReopen" }
+          - { part: screens, only: "testEveryScreen testSwipingTheTrackPanel" }
+          - { part: recording, only: "testRecordUndoAndReopen" }
+          - { part: editing, only: "testEditingClips testExport" }
     steps:
       - uses: actions/checkout@v7
       - run: brew install xcodegen && xcodegen generate
@@ -53,8 +53,8 @@ jobs:
           set -o pipefail
           ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) if 'iOS-26' in k for x in d[k] if x['name'].startswith('iPhone')][0])")
           xcrun simctl boot $ID && xcrun simctl bootstatus $ID
-          SKIP=$(for t in ${{ matrix.skip }}; do printf -- '-skip-testing:PocketStudioUITests/WalkthroughTests/%s ' $t; done)
-          xcodebuild test $SKIP -project PocketStudio.xcodeproj -scheme PocketStudio -destination "id=$ID" \
+          ONLY=$(for t in ${{ matrix.only }}; do printf -- '-only-testing:PocketStudioUITests/WalkthroughTests/%s ' $t; done)
+          xcodebuild test $ONLY -project PocketStudio.xcodeproj -scheme PocketStudio -destination "id=$ID" \
             -derivedDataPath build/dd -resultBundlePath build/result.xcresult -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO | grep -E "error:|Test Case|TEST|BUILD|crash"
       - name: Collect screenshots

@@ -29,7 +29,12 @@ struct ControlDrag: UIGestureRecognizerRepresentable {
 
     final class Recognizer: UIGestureRecognizer {
         var sidewaysOnly = false
+        /// A second finger means you're zooming, not dragging.
+        var leavesPinchesAlone = false
         private(set) var step = CGSize.zero
+        /// Exact distance since the drag took hold, and where the finger is now.
+        private(set) var total = CGSize.zero
+        private(set) var place = CGPoint.zero
         private var last = CGPoint.zero
         private var lastTime: TimeInterval = 0
         private var speed: CGFloat = 0
@@ -47,9 +52,10 @@ struct ControlDrag: UIGestureRecognizerRepresentable {
             let now = finger.location(in: nil)
             let dx = now.x - last.x, dy = now.y - last.y
             if state == .possible {
+                if leavesPinchesAlone, (event.allTouches?.count ?? 1) > 1 { state = .failed; return }
                 guard max(abs(dx), abs(dy)) >= threshold else { return }
                 if sidewaysOnly, abs(dy) > abs(dx) { state = .failed; return }
-                last = now; lastTime = finger.timestamp
+                last = now; lastTime = finger.timestamp; place = now
                 state = .began
                 return
             }
@@ -58,6 +64,7 @@ struct ControlDrag: UIGestureRecognizerRepresentable {
             // Half speed when creeping, one to one from a normal drag upward.
             let scale = min(max(0.5 + (speed - 40) / 320, 0.5), 1)
             step = CGSize(width: dx * scale, height: dy * scale)
+            total.width += dx; total.height += dy; place = now
             last = now; lastTime = finger.timestamp
             state = .changed
         }
@@ -72,7 +79,7 @@ struct ControlDrag: UIGestureRecognizerRepresentable {
             state = state == .possible ? .failed : .cancelled
         }
 
-        override func reset() { super.reset(); finger = nil; step = .zero; speed = 0 }
+        override func reset() { super.reset(); finger = nil; step = .zero; total = .zero; speed = 0 }
     }
 }
 

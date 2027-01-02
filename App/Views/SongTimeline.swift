@@ -19,7 +19,10 @@ struct SongTimeline: View {
     @State private var scroll = ScrollPosition(edge: .leading)
     @State private var pointsPerSecond: CGFloat = 48
     @State private var zoomStart: (scale: CGFloat, time: CGFloat, x: CGFloat)?
-    @State private var width: CGFloat = 600
+    /// Where the lanes are on the screen.
+    @State private var lanesFrame = CGRect(x: 0, y: 0, width: 600, height: 300)
+    private var width: CGFloat { lanesFrame.width }
+    @State private var grab: Grab?
     @State private var viewHeight: CGFloat = 300
     /// Rows outside this range aren't drawn.
     @State private var visibleRows = 0..<8
@@ -125,6 +128,16 @@ struct SongTimeline: View {
 
     private func setControls(_ shown: Bool) { withAnimation(.snappy(duration: 0.25)) { showsControls = shown } }
 
+    /// A clip being dragged, as it was when the finger went down.
+    private struct Grab {
+        var part: ClipPart
+        var clip: Clip
+        var row: Int
+        var scrollX: CGFloat
+        var moved = CGSize.zero
+        var at: CGPoint?
+    }
+
     /// The grid always fills the screen, even with one track.
     private var lanesHeight: CGFloat { max(CGFloat(model.project.tracks.count) * laneHeight + newTrackHeight, viewHeight) }
 
@@ -137,6 +150,7 @@ struct SongTimeline: View {
                     .frame(width: contentWidth, height: height)
                     .contentShape(Rectangle())
                     .gesture(SpatialTapGesture().onEnded { tap(at: $0.location) })
+                    .overlay(alignment: .topLeading) { handles }
             }
             .scrollPosition($scroll)
             .scrollIndicators(.hidden)
@@ -148,13 +162,79 @@ struct SongTimeline: View {
                     .font(.system(size: 13)).foregroundStyle(Theme.secondary).padding(.leading, 18).frame(height: laneHeight).allowsHitTesting(false)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { lanesFrame = $0 }
         .clipped()
+        .onChange(of: scrollX) { if grab != nil { showDrag() } }
+        .sensoryFeedback(.selection, trigger: draggedEdges)
+    }
+
+    /// Changes each time a dragged clip lands on another grid line, which you feel as a tick.
+    private var draggedEdges: [Int64]? {
+        guard grab != nil, model.snap != .off, let at = model.project.clip(model.selectedClip) else { return nil }
+        let clip = model.project.tracks[at.track].clips[at.clip]
+        return [clip.start, clip.end]
+    }
+
+    // MARK: Dragging clips
+
+    @ViewBuilder private var handles: some View {
+        if model.transport != .recording, let at = model.project.clip(model.selectedClip) {
+            let clip = model.project.tracks[at.track].clips[at.clip]
+            ClipHandles(clip: clip, pointsPerSecond: pointsPerSecond, height: laneHeight - 4, active: grab?.part) { x in
+                model.seek(to: model.snapped(clip.start + frames(seconds: Double(x / pointsPerSecond))))
+            } onBegin: { part in
+                grab = Grab(part: part, clip: clip, row: at.track, scrollX: scrollX)
+                model.beginClipDrag()
+                if part != .fadeIn, part != .fadeOut { scrollAtEdges() }
+            } onMove: { moved, place in
+                grab?.moved = moved; grab?.at = place
+                showDrag()
+            } onEnd: {
+                grab = nil
+                model.endClipDrag()
+            } onStep: { part, way in
+                model.edit("step \(clip.id)") { change(&$0, clip, part, by: way * frames(seconds: part == .body ? 0.5 : 0.1), row: nil, snap: .off) }
+            }
+            .offset(x: leadIn + CGFloat(seconds(frames: clip.start)) * pointsPerSecond, y: CGFloat(at.track) * laneHeight + 1.5)
+        }
+    }
+
+    private func showDrag() {
+        guard let grab else { return }
+        let moved = frames(seconds: Double((grab.moved.width + scrollX - grab.scrollX) / pointsPerSecond))
+        let row = grab.row + Int((grab.moved.height / laneHeight).rounded())
+        model.dragClip { change(&$0, grab.clip, grab.part, by: moved, row: row, snap: model.snap) }
+    }
+
+    private func change(_ project: inout Project, _ clip: Clip, _ part: ClipPart, by moved: Int64, row: Int?, snap: Snap) {
+        switch part {
+        case .body: project.move(clip.id, to: clip.start + moved, track: row, snap: snap)
+        case .start: project.trimStart(clip.id, to: clip.start + moved, snap: snap)
+        case .end: project.trimEnd(clip.id, to: clip.end + moved, snap: snap, sourceLength: model.sourceLength(clip))
+        case .fadeIn: project.setFade(clip.id, fadeIn: clip.fadeIn + moved)
+        case .fadeOut: project.setFade(clip.id, fadeOut: clip.fadeOut - moved)
+        }
+    }
+
+    /// Holding a clip near either side keeps the song scrolling that way.
+    private func scrollAtEdges() {
+        Task { @MainActor in
+            while let now = grab {
+                if let x = now.at?.x {
+                    let left = lanesFrame.minX + 40 - x, right = x - (lanesFrame.maxX - 70)
+                    // Only toward the side you're dragging to, so picking a clip up near the edge doesn't move the song.
+                    if right > 0, now.moved.width > 8 { scroll.scrollTo(x: scrollX + min(right / 5, 12)) }
+                    if left > 0, now.moved.width < -8, scrollX > 0 { scroll.scrollTo(x: max(0, scrollX - min(left / 5, 12))) }
+                }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
     }
 
     private var zoom: some Gesture {
         MagnifyGesture()
             .onChanged { value in
+                guard grab == nil else { return }
                 let from = zoomStart ?? (pointsPerSecond, (scrollX + value.startLocation.x - leadIn) / pointsPerSecond, value.startLocation.x)
                 zoomStart = from
                 pointsPerSecond = min(max(from.scale * value.magnification, 4), 600)
@@ -165,7 +245,7 @@ struct SongTimeline: View {
     }
 
     private func follow() {
-        guard model.transport != .stopped, zoomStart == nil else { return }
+        guard model.transport != .stopped, zoomStart == nil, grab == nil else { return }
         let x = scale.x(model.playhead)
         if x > width * 0.9 || x < -2 { scroll.scrollTo(x: max(0, x + scrollX - width * 0.12)) }
     }
@@ -180,7 +260,7 @@ struct SongTimeline: View {
         // Short clips still get a finger-sized target.
         let slack = frames(seconds: Double(8 / pointsPerSecond))
         let hit = track.clips.last { frame >= $0.start && frame < $0.end } ?? track.clips.last { frame >= $0.start - slack && frame < $0.end + slack }
-        if hit == nil, model.selectedClip == nil { model.seek(to: model.project.tempo.nearestBeat(to: frame)) }
+        if hit == nil, model.selectedClip == nil { model.seek(to: model.snapped(frame)) }
         model.selectedClip = hit?.id
     }
 }
@@ -274,7 +354,7 @@ private struct Ruler: View {
 
     private func drag(_ value: DragGesture.Value) {
         guard model.transport != .recording else { return }
-        let at = model.project.tempo.nearestBeat(to: max(0, scale.frame(value.location.x)))
+        let at = model.snapped(max(0, scale.frame(value.location.x)))
         if grab == nil {
             grab = .playhead
             if let loop = model.project.loop, loop.isOn {
@@ -327,9 +407,13 @@ private struct LaneCanvas: View {
                 }
                 context.fill(Path(CGRect(x: 0, y: top + laneHeight - 1, width: size.width, height: 1)), with: .color(.black))
                 let colors = Theme.clip(track.color, isAudible: project.isAudible(track))
-                for clip in track.clips {
-                    draw(clip, waveforms[clip.file], colors: colors, isSelected: clip.id == selected, top: top, size: size, in: context)
+                // In layers, so that where two clips crossfade you can see both.
+                let shown = track.clips.indices.filter { scale.x(track.clips[$0].end) > 0 && scale.x(track.clips[$0].start) < size.width }
+                for i in shown { drawBody(track.clips[i], colors: colors, isSelected: track.clips[i].id == selected, top: top, in: context) }
+                for i in shown {
+                    drawSound(track.clips[i], fades: track.fades(at: i), waveforms[track.clips[i].file], colors: colors, isSelected: track.clips[i].id == selected, top: top, size: size, in: context)
                 }
+                for i in shown { drawFrame(track.clips[i], colors: colors, isSelected: track.clips[i].id == selected, top: top, in: context) }
                 if let live, live.track == track.id { draw(live, top: top, size: size, in: context) }
             }
         }
@@ -350,30 +434,71 @@ private struct LaneCanvas: View {
         }
     }
 
-    private func draw(_ clip: Clip, _ waveform: Waveform?, colors: ClipColors, isSelected: Bool, top: CGFloat, size: CGSize, in context: GraphicsContext) {
-        let a = scale.x(clip.start), b = scale.x(clip.end)
-        guard b > 0, a < size.width else { return }
-        let box = CGRect(x: a, y: top + 1.5, width: max(b - a, 3), height: laneHeight - 4)
-        let shape = Path(roundedRect: box, cornerRadius: 5)
-        let strip: CGFloat = 13
+    private static let strip: CGFloat = 13
+
+    private func box(_ clip: Clip, top: CGFloat) -> CGRect {
+        let a = scale.x(clip.start)
+        return CGRect(x: a, y: top + 1.5, width: max(scale.x(clip.end) - a, 3), height: laneHeight - 4)
+    }
+
+    private func drawBody(_ clip: Clip, colors: ClipColors, isSelected: Bool, top: CGFloat, in context: GraphicsContext) {
+        context.fill(Path(roundedRect: box(clip, top: top), cornerRadius: 5), with: .color(isSelected ? colors.selectedBody : colors.body))
+    }
+
+    private func drawSound(_ clip: Clip, fades: (fadeIn: Int64, fadeOut: Int64), _ waveform: Waveform?, colors: ClipColors, isSelected: Bool,
+                           top: CGFloat, size: CGSize, in context: GraphicsContext) {
+        let box = box(clip, top: top), strip = Self.strip
         let mid = box.minY + strip + (box.height - strip) / 2, half = (box.height - strip) / 2 - 2
         var inner = context
-        inner.clip(to: shape)
-        inner.fill(Path(box), with: .color(isSelected ? colors.selectedBody : colors.body))
+        inner.clip(to: Path(roundedRect: box, cornerRadius: 5))
         // Half-level guides and a center line, so loudness can be judged by eye.
         for y in [mid - half / 2, mid + half / 2] {
             inner.fill(Path(CGRect(x: box.minX, y: y, width: box.width, height: 0.5)), with: .color(.black.opacity(0.18)))
         }
         inner.fill(Path(CGRect(x: box.minX, y: mid - 0.25, width: box.width, height: 0.5)), with: .color((isSelected ? .white : colors.wave).opacity(0.5)))
+        // How loud the clip is at a place in the song, once its volume and fades are counted.
+        func gain(_ frame: Int64) -> Float {
+            var g = clip.gain
+            if fades.fadeIn > 0, frame < clip.start + fades.fadeIn { g *= fadeGain(Float(frame - clip.start) / Float(fades.fadeIn)) }
+            if fades.fadeOut > 0, frame > clip.end - fades.fadeOut { g *= fadeGain(Float(clip.end - frame) / Float(fades.fadeOut)) }
+            return g
+        }
         if let waveform {
             drawWave(from: max(0, box.minX), to: min(size.width, box.maxX), mid: mid, half: half, wave: isSelected ? .white.opacity(0.7) : colors.wave.opacity(0.75),
                      loud: isSelected ? .white : colors.loud, marksClipping: clip.isTake, in: inner) { x in
-                let f = Double(scale.frame(x) - clip.start + clip.sourceOffset)
-                return waveform.peak(from: f, to: f + scale.framesPerPoint * 0.5)
+                let frame = scale.frame(x)
+                let f = Double(frame - clip.start + clip.sourceOffset)
+                return (waveform.peak(from: f, to: f + scale.framesPerPoint * 0.5), gain(frame))
             }
         }
+        drawFade(from: box.minX, to: scale.x(clip.start + fades.fadeIn), in: box, context: inner)
+        drawFade(from: box.maxX, to: scale.x(clip.end - fades.fadeOut), in: box, context: inner)
+    }
+
+    /// The fade's curve, with the part it takes away shaded.
+    private func drawFade(from quiet: CGFloat, to full: CGFloat, in box: CGRect, context: GraphicsContext) {
+        guard abs(full - quiet) > 3 else { return }
+        let steps = 24
+        let curve = (0...steps).map { i -> CGPoint in
+            let t = CGFloat(i) / CGFloat(steps)
+            return CGPoint(x: quiet + (full - quiet) * t, y: box.maxY - (box.height - 1) * CGFloat(fadeGain(Float(t))))
+        }
+        var shade = Path()
+        shade.addLines(curve + [CGPoint(x: quiet, y: box.minY)]); shade.closeSubpath()
+        context.fill(shade, with: .color(.black.opacity(0.3)))
+        var line = Path()
+        line.addLines(curve)
+        context.stroke(line, with: .color(.white.opacity(0.75)), lineWidth: 1)
+    }
+
+    private func drawFrame(_ clip: Clip, colors: ClipColors, isSelected: Bool, top: CGFloat, in context: GraphicsContext) {
+        let box = box(clip, top: top)
+        var inner = context
+        inner.clip(to: Path(roundedRect: box, cornerRadius: 5))
+        // The fade dot takes the corner while the clip is selected.
+        let indent: CGFloat = isSelected && box.width >= 64 ? 20 : 7
         inner.draw(Text(clip.name).font(.system(size: 10, weight: .semibold)).foregroundStyle(isSelected ? .white : colors.loud),
-                   at: CGPoint(x: max(box.minX, 0) + 7, y: box.minY + strip / 2 + 1), anchor: .leading)
+                   at: CGPoint(x: max(box.minX + indent, 7), y: box.minY + Self.strip / 2 + 1), anchor: .leading)
         context.stroke(Path(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4.5), with: .color(isSelected ? .white.opacity(0.9) : .black.opacity(0.35)), lineWidth: 1)
     }
 
@@ -387,13 +512,13 @@ private struct LaneCanvas: View {
         let stretch = Double(Waveform.baseBin) / take.framesPerPeak
         drawWave(from: max(0, a), to: min(size.width, b), mid: box.midY, half: box.height / 2 - 3, wave: Theme.red.opacity(0.62), loud: Theme.red, marksClipping: true, in: context) { x in
             let f = Double(scale.frame(x) - fileStart) * stretch
-            return take.waveform.peak(from: f, to: f + scale.framesPerPoint * stretch * 0.5)
+            return (take.waveform.peak(from: f, to: f + scale.framesPerPoint * stretch * 0.5), 1)
         }
     }
 
-    /// Peaks in a softer shade with the average loudness solid inside them.
+    /// Peaks in a softer shade with the average loudness solid inside them. `peak` also says how much to scale them by.
     private func drawWave(from: CGFloat, to: CGFloat, mid: CGFloat, half: CGFloat, wave: Color, loud: Color, marksClipping: Bool,
-                          in context: GraphicsContext, peak: (CGFloat) -> Peak) {
+                          in context: GraphicsContext, peak: (CGFloat) -> (Peak, Float)) {
         guard to > from else { return }
         let step: CGFloat = 0.5
         var clipped = Path()
@@ -401,8 +526,8 @@ private struct LaneCanvas: View {
         // Columns stay on a fixed grid in the song, so the shape doesn't shimmer while scrolling.
         var x = ((from + scale.scrollX) / step).rounded(.down) * step - scale.scrollX
         while x <= to + step {
-            let p = peak(x)
-            let high = CGFloat(min(p.high, 1)) * half, low = CGFloat(max(p.low, -1)) * half, rms = CGFloat(min(p.rms, 1)) * half
+            let (p, gain) = peak(x)
+            let high = CGFloat(min(p.high * gain, 1)) * half, low = CGFloat(max(p.low * gain, -1)) * half, rms = CGFloat(min(p.rms * gain, 1)) * half
             top.append(CGPoint(x: x, y: mid - high - 0.35)); bottom.append(CGPoint(x: x, y: mid - low + 0.35))
             if marksClipping, p.isClipped { clipped.addRect(CGRect(x: x - 0.25, y: mid - half, width: 1, height: half * 2)) }
             innerTop.append(CGPoint(x: x, y: mid - min(rms, high))); innerBottom.append(CGPoint(x: x, y: mid + min(rms, -low)))

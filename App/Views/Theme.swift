@@ -240,7 +240,7 @@ struct Fader: View {
 }
 
 /// The readout that appears above a control while you move it.
-private struct ValueTag: View {
+struct ValueTag: View {
     var text: String
     var body: some View {
         Text(text)

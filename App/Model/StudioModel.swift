@@ -40,6 +40,10 @@ final class StudioModel {
     var selectedClip: UUID?
     var selectedTrack: UUID?
     var problem: String?
+    /// What clips and the playhead line up with.
+    var snap = Snap(rawValue: UserDefaults.standard.string(forKey: "snap") ?? "") ?? .beat {
+        didSet { UserDefaults.standard.set(snap.rawValue, forKey: "snap") }
+    }
 
     @ObservationIgnored private var sources: [String: AudioSource] = [:]
     @ObservationIgnored private var history = UndoStack()
@@ -53,6 +57,9 @@ final class StudioModel {
     @ObservationIgnored private var anchor: ClockAnchor?
     @ObservationIgnored private var isSwitching = false
     @ObservationIgnored private var beforeDouble: Project?
+    /// The song as it was when a clip drag began. Every step is worked out from here,
+    /// so passing over other clips on the way doesn't cut them.
+    @ObservationIgnored private var beforeDrag: Project?
 
     init(folder: ProjectFolder, store: ProjectStore, audio: AudioController) throws {
         self.folder = folder; self.store = store; self.audio = audio
@@ -77,6 +84,7 @@ final class StudioModel {
     }
 
     func close() async {
+        endClipDrag()
         await stopAndWait()
         // A take may still be finishing; never walk away from it.
         while isSwitching { try? await Task.sleep(for: .milliseconds(30)) }
@@ -107,6 +115,7 @@ final class StudioModel {
 
     /// Changes the song with undo. Edits sharing a `key`, such as one fader drag, undo as a single step.
     func edit(_ key: String? = nil, _ change: (inout Project) -> Void) {
+        endClipDrag()
         var new = project
         change(&new)
         guard new != project else { return }
@@ -119,6 +128,7 @@ final class StudioModel {
 
     /// Settings that undo shouldn't touch, like the metronome.
     private func adjust(_ change: (inout Project) -> Void) {
+        endClipDrag()
         var new = project
         change(&new)
         if new != project { apply(new) }
@@ -147,8 +157,8 @@ final class StudioModel {
         audio.renderer.load(project, sources: sources, metronome: project.metronome, useLoop: transport != .recording)
     }
 
-    func undo() { guard transport != .recording, let p = history.undo(project) else { return }; restore(p) }
-    func redo() { guard transport != .recording, let p = history.redo(project) else { return }; restore(p) }
+    func undo() { endClipDrag(); guard transport != .recording, let p = history.undo(project) else { return }; restore(p) }
+    func redo() { endClipDrag(); guard transport != .recording, let p = history.redo(project) else { return }; restore(p) }
 
     private func restore(_ p: Project) {
         editKey = nil
@@ -194,10 +204,51 @@ final class StudioModel {
         guard let id = selectedClip else { return }
         edit("nudge \(id)") { p in
             guard let at = p.clip(id) else { return }
-            var clip = p.tracks[at.track].clips.remove(at: at.clip)
-            clip.start = max(0, clip.start + frames(seconds: milliseconds / 1000))
-            p.tracks[at.track].punchIn(clip)
+            p.move(id, to: p.tracks[at.track].clips[at.clip].start + frames(seconds: milliseconds / 1000), snap: .off)
         }
+    }
+
+    func splitSelectedClip() {
+        guard let id = selectedClip, project.canSplit(id, at: playhead) else { return }
+        var right: UUID?
+        edit { right = $0.split(id, at: playhead) }
+        if let right { selectedClip = right }
+    }
+
+    func duplicateSelectedClip() {
+        guard let id = selectedClip else { return }
+        var copy: UUID?
+        edit { copy = $0.duplicate(id) }
+        if let copy { selectedClip = copy }
+    }
+
+    func snapped(_ frame: Int64) -> Int64 { project.tempo.snapped(frame, to: snap) }
+
+    /// How much audio there is behind a clip, for trimming it back out.
+    func sourceLength(_ clip: Clip) -> Int64 { sources[clip.file]?.frameCount ?? clip.sourceOffset + clip.length }
+
+    func beginClipDrag() {
+        guard transport != .recording, beforeDrag == nil else { return }
+        editKey = nil
+        beforeDrag = project
+    }
+
+    /// Shows a drag in progress. It's heard, saved and added to undo once, when the finger lifts.
+    func dragClip(_ change: (inout Project) -> Void) {
+        guard var new = beforeDrag else { return }
+        change(&new)
+        if new.tracks != project.tracks { project.tracks = new.tracks }
+    }
+
+    func endClipDrag() {
+        guard let before = beforeDrag else { return }
+        beforeDrag = nil
+        guard project.tracks != before.tracks else { return }
+        var recorded = project
+        recorded.tracks = before.tracks
+        history.record(recorded)
+        apply(project)
+        if let at = project.clip(selectedClip) { selectedTrack = project.tracks[at.track].id }
     }
 
     // MARK: Playing
@@ -264,6 +315,7 @@ final class StudioModel {
     }
 
     private func record(from start: Int64, until end: Int64?, undoing before: Project? = nil) async {
+        endClipDrag()
         guard !isSwitching else { return }
         isSwitching = true
         defer { isSwitching = false }

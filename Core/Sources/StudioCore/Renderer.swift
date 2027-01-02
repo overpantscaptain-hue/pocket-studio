@@ -35,6 +35,9 @@ final class RenderPlan: @unchecked Sendable {
         var start: Int64
         var end: Int64
         var gain: Float
+        /// Zero where the clip carries straight on from its neighbor.
+        var fadeIn: Int64
+        var fadeOut: Int64
     }
 
     let id: Int
@@ -164,14 +167,19 @@ public final class Renderer: @unchecked Sendable {
             }
             let first = clips.count
             var isStereo = false
-            for clip in track.clips {
+            for (i, clip) in track.clips.enumerated() {
                 guard let source = sources[clip.file] else { continue }
                 let end = min(clip.end, clip.start + source.frameCount - clip.sourceOffset)
                 guard end > clip.start else { continue }
                 isStereo = isStereo || source.channels == 2
                 kept.append(source)
+                // A 2 ms ramp at each edge stops cuts from clicking, except inside a split, where there's nothing to hide.
+                let fades = track.fades(at: i)
+                let joinsPrevious = i > 0 && track.clips[i - 1].continues(into: clip)
+                let joinsNext = i + 1 < track.clips.count && clip.continues(into: track.clips[i + 1])
                 clips.append(.init(samples: source.samples, channels: source.channels, offset: clip.sourceOffset,
-                                   start: clip.start, end: end, gain: clip.gain))
+                                   start: clip.start, end: end, gain: clip.gain,
+                                   fadeIn: joinsPrevious ? 0 : max(fades.fadeIn, 96), fadeOut: joinsNext ? 0 : max(fades.fadeOut, 96)))
             }
             let gain = project.isAudible(track) ? track.volume : 0
             let pan = Self.panGains(track.pan, stereo: isStereo)
@@ -334,12 +342,11 @@ public final class Renderer: @unchecked Sendable {
                 let s = max(from, clip.start), e = min(to, clip.end)
                 guard e > s else { continue }
                 any = true
-                let fade: Int64 = 96
-                let length = clip.end - clip.start
                 for f in s..<e {
-                    // A 2 ms ramp at each edge stops cuts from clicking.
-                    let edge = min(f - clip.start + 1, clip.end - f, length)
-                    let g = edge < fade ? clip.gain * Float(edge) / Float(fade) : clip.gain
+                    var g = clip.gain
+                    let after = f - clip.start + 1, before = clip.end - f
+                    if after < clip.fadeIn { g *= fadeGain(Float(after) / Float(clip.fadeIn)) }
+                    if before < clip.fadeOut { g *= fadeGain(Float(before) / Float(clip.fadeOut)) }
                     let i = Int(f - from), at = Int(f - clip.start + clip.offset)
                     if clip.channels == 2 {
                         busL[i] += clip.samples[at * 2] * g

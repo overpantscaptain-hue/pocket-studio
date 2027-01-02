@@ -102,6 +102,7 @@ private struct TransportBar: View {
                 Menu {
                     Button("Import audio", systemImage: "square.and.arrow.down", action: onImport)
                     Button("Export song", systemImage: "square.and.arrow.up") { onPanel(.export) }
+                    SnapPicker(model: model).pickerStyle(.menu)
                 } label: { Image(systemName: "ellipsis") }
                     .buttonStyle(ToolbarIconStyle(isOn: panel == .export)).disabled(isRecording)
                     .accessibilityLabel("More")
@@ -177,9 +178,29 @@ private struct PositionDisplay: View {
     }
 }
 
+extension Snap {
+    var title: String {
+        switch self {
+        case .bar: "Bar"
+        case .beat: "Beat"
+        case .half: "1/2 beat"
+        case .quarter: "1/4 beat"
+        case .off: "Off"
+        }
+    }
+}
+
+struct SnapPicker: View {
+    @Bindable var model: StudioModel
+    var body: some View {
+        Picker("Snap to", systemImage: "grid", selection: $model.snap) { ForEach(Snap.allCases, id: \.self) { Text($0.title) } }
+    }
+}
+
 /// Tools for the selected clip, docked along the bottom.
 private struct ClipDock: View {
     var model: StudioModel
+    @State private var showsVolume = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -189,16 +210,17 @@ private struct ClipDock: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(clip.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
                     Text("Bar \(bar.bar + 1).\(bar.beat + 1) · \(clock(clip.length, tenths: true)) long").font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.secondary)
+                        .accessibilityIdentifier("clip info")
                 }
                 .lineLimit(1)
-                .frame(width: 190, alignment: .leading)
+                .frame(width: 140, alignment: .leading)
+                if showsVolume { volume(clip) } else { tools }
             }
-            tool("Quick double", "square.on.square") { model.quickDouble() }
-            tool("Earlier", "arrow.left.to.line", label: "Move 5 ms earlier") { model.nudge(milliseconds: -5) }.buttonRepeatBehavior(.enabled)
-            tool("Later", "arrow.right.to.line", label: "Move 5 ms later") { model.nudge(milliseconds: 5) }.buttonRepeatBehavior(.enabled)
-            Spacer()
-            tool("Delete", "trash", label: "Delete clip") { model.deleteSelectedClip() }
-            tool("Done", "checkmark", label: "Deselect clip") { model.selectedClip = nil }
+            Spacer(minLength: 4)
+            DockTool("Delete", "trash", label: "Delete clip") { model.deleteSelectedClip() }
+            DockTool("Done", "checkmark", label: showsVolume ? "Close clip volume" : "Deselect clip") {
+                if showsVolume { showsVolume = false } else { model.selectedClip = nil }
+            }
         }
         .padding(.leading, 12).padding(.trailing, 4)
         .frame(height: 52)
@@ -206,21 +228,77 @@ private struct ClipDock: View {
         .overlay(alignment: .top) { Rectangle().fill(.black).frame(height: 1).ignoresSafeArea(edges: .horizontal) }
     }
 
-    private func tool(_ title: String, _ icon: String, label: String? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 15, weight: .medium)).frame(height: 18)
-                Text(title).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.secondary)
+    private var tools: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                SplitTool(model: model)
+                DockTool("Duplicate", "plus.square.on.square", label: "Duplicate clip") { model.duplicateSelectedClip() }
+                DockTool("Volume", "speaker.wave.2", label: "Clip volume") { showsVolume = true }
+                Menu { SnapPicker(model: model).pickerStyle(.inline) } label: {
+                    DockLabel(title: model.snap == .off ? "Snap off" : model.snap.title, icon: "grid", tint: model.snap == .off ? Theme.text : Theme.accent)
+                }
+                .accessibilityLabel("Snap").accessibilityValue(model.snap.title)
+                DockTool("Double", "person.2", label: "Quick double") { model.quickDouble() }
+                DockTool("Earlier", "arrow.left.to.line", label: "Move 5 ms earlier") { model.nudge(milliseconds: -5) }.buttonRepeatBehavior(.enabled)
+                DockTool("Later", "arrow.right.to.line", label: "Move 5 ms later") { model.nudge(milliseconds: 5) }.buttonRepeatBehavior(.enabled)
             }
-            .foregroundStyle(Theme.text)
-            .frame(width: 78, height: 50)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(DockStyle())
-        .accessibilityLabel(label ?? title)
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+    }
+
+    private func volume(_ clip: Clip) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "speaker.wave.2").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.secondary)
+            Fader(title: "Clip volume level", gain: clip.gain) { gain in
+                model.edit("gain \(clip.id)") { p in if let at = p.clip(clip.id) { p.tracks[at.track].clips[at.clip].gain = gain } }
+            } onEnd: { model.endGesture() }
+            .frame(maxWidth: 300)
+            Text("\(FaderLaw.label(clip.gain)) dB").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(Theme.text)
+                .frame(width: 58, alignment: .leading)
+        }
+        .padding(.leading, 8)
+    }
+}
+
+/// On its own because it follows the playhead, which moves 60 times a second.
+private struct SplitTool: View {
+    var model: StudioModel
+    var body: some View {
+        DockTool("Split", "scissors", label: "Split clip at playhead") { model.splitSelectedClip() }
+            .disabled(!model.project.canSplit(model.selectedClip, at: model.playhead))
+    }
+}
+
+private struct DockLabel: View {
+    var title: String
+    var icon: String
+    var tint = Theme.text
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 15, weight: .medium)).frame(height: 18).foregroundStyle(tint)
+            Text(title).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.secondary)
+        }
+        .frame(width: 62, height: 50)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct DockTool: View {
+    var title: String, icon: String, label: String, action: () -> Void
+
+    init(_ title: String, _ icon: String, label: String, action: @escaping () -> Void) {
+        self.title = title; self.icon = icon; self.label = label; self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) { DockLabel(title: title, icon: icon) }
+            .buttonStyle(DockStyle())
+            .accessibilityLabel(label)
     }
 
     private struct DockStyle: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.5 : 1) }
+        @Environment(\.isEnabled) private var isEnabled
+        func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(!isEnabled ? 0.3 : configuration.isPressed ? 0.5 : 1) }
     }
 }

@@ -12,6 +12,9 @@ public struct Clip: Codable, Identifiable, Hashable, Sendable {
     public var gain: Float
     /// Made with the mic here, so peaks at full scale mean it was recorded too loud.
     public var isTake: Bool
+    /// Fade lengths in frames.
+    public var fadeIn: Int64 = 0
+    public var fadeOut: Int64 = 0
 
     public init(id: UUID = UUID(), name: String, file: String, start: Int64,
                 sourceOffset: Int64 = 0, length: Int64, gain: Float = 1, isTake: Bool = false) {
@@ -29,6 +32,9 @@ public struct Clip: Codable, Identifiable, Hashable, Sendable {
         length = max(0, try c.decode(Int64.self, forKey: .length))
         gain = try c.decodeIfPresent(Float.self, forKey: .gain) ?? 1
         isTake = try c.decodeIfPresent(Bool.self, forKey: .isTake) ?? false
+        fadeIn = try c.decodeIfPresent(Int64.self, forKey: .fadeIn) ?? 0
+        fadeOut = try c.decodeIfPresent(Int64.self, forKey: .fadeOut) ?? 0
+        fitFades()
     }
 
     public var end: Int64 { start + length }
@@ -39,7 +45,20 @@ public struct Clip: Codable, Identifiable, Hashable, Sendable {
         guard e > s else { return nil }
         var c = self
         c.start = s; c.length = e - s; c.sourceOffset += s - start
+        // A freshly cut edge has no fade.
+        if s != start { c.fadeIn = 0 }
+        if e != end { c.fadeOut = 0 }
+        c.fitFades()
         return c
+    }
+
+    /// What's left on each side once `range` is taken out.
+    func cut(around range: Range<Int64>) -> [Clip] {
+        guard start < range.upperBound, end > range.lowerBound else { return [self] }
+        let left = cropped(to: start..<max(start, range.lowerBound))
+        var right = cropped(to: min(end, range.upperBound)..<end)
+        if left != nil { right?.id = UUID() }
+        return [left, right].compactMap { $0 }
     }
 }
 
@@ -72,19 +91,13 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
         pan = try c.decodeIfPresent(Float.self, forKey: .pan) ?? 0
         isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         isSoloed = try c.decodeIfPresent(Bool.self, forKey: .isSoloed) ?? false
-        clips = try c.decodeIfPresent([Clip].self, forKey: .clips) ?? []
+        clips = (try c.decodeIfPresent([Clip].self, forKey: .clips) ?? []).sorted { ($0.start, $0.end) < ($1.start, $1.end) }
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
     }
 
     /// Adds a clip, cutting away whatever it lands on. The audio files themselves are untouched.
     public mutating func punchIn(_ clip: Clip) {
-        clips = clips.flatMap { old -> [Clip] in
-            guard old.start < clip.end, old.end > clip.start else { return [old] }
-            let left = old.cropped(to: old.start..<max(old.start, clip.start))
-            var right = old.cropped(to: min(old.end, clip.end)..<old.end)
-            if left != nil { right?.id = UUID() }
-            return [left, right].compactMap { $0 }
-        }
+        clips = clips.flatMap { $0.cut(around: clip.start..<clip.end) }
         clips.append(clip)
         clips.sort { $0.start < $1.start }
     }

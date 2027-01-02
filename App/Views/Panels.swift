@@ -61,16 +61,13 @@ struct TempoPanel: View {
                         }
                     }
                 }
-                if here > 0, !tempo.changes.contains(where: { $0.bar == here }) {
-                    Button { add(at: here) } label: {
-                        Text("Add a change at bar \(here + 1)").foregroundStyle(Theme.accent).frame(maxWidth: .infinity, alignment: .leading)
-                            .panelRow().foregroundStyle(Theme.accent).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Text("To change it partway through, move the playhead to that bar.").panelNote()
-                        .overlay(alignment: .top) { Rectangle().fill(Theme.hairline).frame(height: 1) }
+                // The playhead's bar, or the next one that's free.
+                let free = (max(here, 1)...).first { bar in !tempo.changes.contains { $0.bar == bar } } ?? 1
+                Button { add(at: free) } label: {
+                    Text("Add a change at bar \(free + 1)").foregroundStyle(Theme.accent).frame(maxWidth: .infinity, alignment: .leading)
+                        .panelRow().contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
 
                 Text("Recording").panelHeading()
                 PanelRow(title: "Count-in") {
