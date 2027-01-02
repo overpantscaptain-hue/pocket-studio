@@ -27,7 +27,21 @@ public final class ClickTrack: @unchecked Sendable {
 /// An unchanging snapshot of everything that can be heard. The app builds a new one after each edit
 /// and the audio thread switches to it between buffers, so neither side ever waits for the other.
 final class RenderPlan: @unchecked Sendable {
-    struct TrackItem { var slot: Int; var left: Float; var right: Float; var clips: Range<Int> }
+    struct TrackItem {
+        var slot: Int
+        var left: Float
+        var right: Float
+        var clips: Range<Int>
+        var effects: Range<Int>
+        /// Has an effect that hisses or crackles by itself.
+        var isNoisy: Bool
+    }
+    struct EffectItem {
+        var processor: Unmanaged<Processor>
+        /// Where its settings start among all the settings.
+        var values: Int
+        var isOn: Bool
+    }
     struct ClipItem {
         var samples: UnsafePointer<Float>
         var channels: Int
@@ -43,23 +57,30 @@ final class RenderPlan: @unchecked Sendable {
     let id: Int
     let tracks: UnsafeMutableBufferPointer<TrackItem>
     let clips: UnsafeMutableBufferPointer<ClipItem>
+    let effects: UnsafeMutableBufferPointer<EffectItem>
+    let values: UnsafeMutableBufferPointer<Float>
+    let masterEffects: Range<Int>
     let clicks: ClickTrack?
     let loop: Range<Int64>?
     let master: Float
     let rate: Double
     let resampler: SincTable?
     private let sources: [AudioSource]
+    private let processors: [Processor]
 
-    init(id: Int, tracks: [TrackItem], clips: [ClipItem], clicks: ClickTrack?, loop: Range<Int64>?,
+    init(id: Int, tracks: [TrackItem], clips: [ClipItem], effects: [EffectItem], values: [Float], masterEffects: Range<Int>, processors: [Processor], clicks: ClickTrack?, loop: Range<Int64>?,
          master: Float, rate: Double, resampler: SincTable?, sources: [AudioSource]) {
         self.id = id
         self.tracks = .allocate(capacity: tracks.count); _ = self.tracks.initialize(from: tracks)
         self.clips = .allocate(capacity: clips.count); _ = self.clips.initialize(from: clips)
+        self.effects = .allocate(capacity: effects.count); _ = self.effects.initialize(from: effects)
+        self.values = .allocate(capacity: values.count); _ = self.values.initialize(from: values)
+        self.masterEffects = masterEffects; self.processors = processors
         self.clicks = clicks; self.loop = loop; self.master = master; self.sources = sources
         self.rate = rate; self.resampler = resampler
     }
 
-    deinit { tracks.deallocate(); clips.deallocate() }
+    deinit { tracks.deallocate(); clips.deallocate(); effects.deallocate(); values.deallocate() }
 }
 
 /// Where the song was at a known moment, used to line recordings up with what was heard.
@@ -83,7 +104,17 @@ public struct StereoLevel: Equatable, Sendable {
 public final class Renderer: @unchecked Sendable {
     private enum Command { case play(from: Int64, countIn: ClickTrack?, countInLength: Int64), stop(at: Int64) }
     private struct Inbox { var plan: RenderPlan?; var command: Command? }
-    private struct Slot { var left: Float = 0; var right: Float = 0; var isFresh = true }
+    private struct Slot {
+        var left: Float = 0
+        var right: Float = 0
+        var isFresh = true
+        /// Its effects have gone stale, because it was silenced for a while.
+        var isStale = false
+        /// Frames since anything came out of its effects.
+        var quiet = Renderer.ringing
+    }
+    /// Effects are left alone after this much silence. A slow echo can take nearly this long between repeats.
+    private static let ringing = 144_000
     private struct Voice { var phase: Double = 0; var step: Double = 0; var level: Float = 0 }
 
     private static let fadeOut = 128
@@ -109,6 +140,8 @@ public final class Renderer: @unchecked Sendable {
     private var playing = false
     private var position: Int64 = 0
     private var sinceJump: Int64 = 0
+    /// Counts up from where playback started, straight through loops.
+    private var clock: Int64 = 0
     private var countIn: ClickTrack?
     private var songStart: Int64 = 0
     private var voice = Voice()
@@ -129,6 +162,7 @@ public final class Renderer: @unchecked Sendable {
     private var livePlans: [RenderPlan] = []
     private var liveCountIns: [ClickTrack] = []
     private var slotOfTrack: [UUID: Int] = [:]
+    private var processors: [UUID: (variant: Int, processor: Processor)] = [:]
     private var resamplerCache: (rate: Double, table: SincTable)?
     private var clickCache: (tempo: TempoMap, length: Int64, track: ClickTrack)?
 
@@ -176,6 +210,21 @@ public final class Renderer: @unchecked Sendable {
         slotOfTrack = slotOfTrack.filter { ids.contains($0.key) }
         var free = Set(0..<Project.maxTracks).subtracting(slotOfTrack.values)
         var tracks: [RenderPlan.TrackItem] = [], clips: [RenderPlan.ClipItem] = [], kept: [AudioSource] = []
+        var effects: [RenderPlan.EffectItem] = [], values: [Float] = []
+        // Effects keep their working parts from one mix to the next, so turning a knob doesn't cut off a reverb.
+        var active: [UUID: (variant: Int, processor: Processor)] = [:]
+        func add(_ chain: [Effect]) -> Range<Int> {
+            let first = effects.count
+            for effect in chain where active[effect.id] == nil {
+                let variant = Processor.variant(effect)
+                let processor: Processor
+                if let old = processors[effect.id], old.variant == variant { processor = old.processor } else { processor = Processor.make(effect) }
+                active[effect.id] = (variant, processor)
+                effects.append(.init(processor: .passUnretained(processor), values: values.count, isOn: effect.isOn))
+                values += effect.resolved(project.tempo)
+            }
+            return first..<effects.count
+        }
         for track in project.tracks.prefix(Project.maxTracks) {
             let slot: Int
             if let s = slotOfTrack[track.id] { slot = s } else {
@@ -207,11 +256,15 @@ public final class Renderer: @unchecked Sendable {
             }
             let gain = project.isAudible(track) ? track.volume : 0
             let pan = Self.panGains(track.pan, stereo: isStereo)
-            tracks.append(.init(slot: slot, left: gain * pan.left, right: gain * pan.right, clips: first..<clips.count))
+            tracks.append(.init(slot: slot, left: gain * pan.left, right: gain * pan.right, clips: first..<clips.count,
+                                effects: add(track.effects), isNoisy: track.effects.contains(where: \.isNoisy)))
         }
+        let masterEffects = add(project.masterEffects)
+        processors = active
         var loop: Range<Int64>?
         if useLoop, let l = project.loop, l.isOn, l.end - l.start >= 2400 { loop = l.start..<l.end }
-        let new = RenderPlan(id: nextPlanID, tracks: tracks, clips: clips,
+        let new = RenderPlan(id: nextPlanID, tracks: tracks, clips: clips, effects: effects, values: values,
+                             masterEffects: masterEffects, processors: active.values.map(\.processor),
                              clicks: metronome ? clickTrack(project) : nil,
                              loop: loop, master: project.masterVolume, rate: project.rate, resampler: resampler(project.rate), sources: kept)
         nextPlanID += 1
@@ -308,7 +361,9 @@ public final class Renderer: @unchecked Sendable {
                 playing = true
                 songStart = from
                 position = from - length
+                clock = from
                 countIn = clicks
+                restartEffects()
                 startTape()
             case .stop(let at):
                 playing = false
@@ -393,7 +448,7 @@ public final class Renderer: @unchecked Sendable {
             if let loop, position < loop.upperBound { n = Int(min(Int64(n), loop.upperBound - position)) }
             mix(frames: n, loopEnd: loop.flatMap { position < $0.upperBound ? $0.upperBound : nil }, left: left + at, right: right + at)
             if let clicks = plan?.clicks { renderClicks(clicks, from: position, frames: n, left: left + at, right: right + at) }
-            position += Int64(n); at += n; sinceJump += Int64(n)
+            position += Int64(n); at += n; sinceJump += Int64(n); clock += Int64(n)
             if let loop, position == loop.upperBound {
                 position = loop.lowerBound
                 songStart = min(songStart, position)
@@ -408,7 +463,13 @@ public final class Renderer: @unchecked Sendable {
         for track in plan.tracks {
             let slot = slots + track.slot
             if slot.pointee.isFresh || sinceJump == 0 {
-                slot.pointee = Slot(left: track.left, right: track.right, isFresh: false)
+                slot.pointee.left = track.left; slot.pointee.right = track.right
+                slot.pointee.isFresh = false
+            }
+            // Muted all the way through, so there's nothing to work out.
+            if track.left == 0, track.right == 0, slot.pointee.left == 0, slot.pointee.right == 0 {
+                slot.pointee.isStale = true
+                continue
             }
             busL.update(repeating: 0, count: n)
             busR.update(repeating: 0, count: n)
@@ -433,6 +494,17 @@ public final class Renderer: @unchecked Sendable {
                     }
                 }
             }
+            // Smooths the start, and the jump where a loop comes round. Done before the effects, so their echoes carry across it.
+            if any { softenJumps(busL, busR, n, loopEnd: loopEnd) }
+            if !track.effects.isEmpty {
+                if slot.pointee.isStale { restart(track.effects); slot.pointee.quiet = Self.ringing }
+                if any || track.isNoisy || slot.pointee.quiet < Self.ringing {
+                    let peak = runEffects(track.effects, busL, busR, n)
+                    slot.pointee.quiet = any || peak > 0.00002 ? 0 : slot.pointee.quiet + n
+                    any = true
+                }
+            }
+            slot.pointee.isStale = false
             // Gains glide across the buffer so moving a fader doesn't crackle.
             let stepL = (track.left - slot.pointee.left) / Float(n), stepR = (track.right - slot.pointee.right) / Float(n)
             if any {
@@ -447,18 +519,53 @@ public final class Renderer: @unchecked Sendable {
             }
             slot.pointee.left = track.left; slot.pointee.right = track.right
         }
+        if !plan.masterEffects.isEmpty { _ = runEffects(plan.masterEffects, left, right, n) }
+    }
+
+    private func softenJumps(_ left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>, _ n: Int, loopEnd: Int64?) {
         if sinceJump < Self.fadeIn {
             for i in 0..<min(n, Int(Self.fadeIn - sinceJump)) {
                 let g = Float(sinceJump + Int64(i) + 1) / Float(Self.fadeIn)
                 left[i] *= g; right[i] *= g
             }
         }
-        if let loopEnd, loopEnd - to < 96 {
+        if let loopEnd, loopEnd - position - Int64(n) < 96 {
             for i in 0..<n {
-                let g = min(1, Float(loopEnd - from - Int64(i)) / 96)
+                let g = min(1, Float(loopEnd - position - Int64(i)) / 96)
                 left[i] *= g; right[i] *= g
             }
         }
+    }
+
+    /// Puts the sound through a chain and returns how loud it came out.
+    private func runEffects(_ chain: Range<Int>, _ left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>, _ n: Int) -> Float {
+        guard let plan, let values = plan.values.baseAddress else { return 0 }
+        for i in chain {
+            let item = plan.effects[i]
+            item.processor._withUnsafeGuaranteedRef {
+                $0.run(values + item.values, isOn: item.isOn, left, right, n, clock: clock, position: position)
+            }
+        }
+        var peak: Float = 0
+        for i in 0..<n { peak = max(peak, abs(left[i]), abs(right[i])) }
+        // Should never happen, but one bad number would otherwise echo around forever.
+        if !(peak < 1000) || !left[n - 1].isFinite || !right[n - 1].isFinite {
+            left.update(repeating: 0, count: n); right.update(repeating: 0, count: n)
+            restart(chain)
+            return 0
+        }
+        return peak
+    }
+
+    private func restart(_ chain: Range<Int>) {
+        guard let plan else { return }
+        for i in chain { let item = plan.effects[i]; item.processor._withUnsafeGuaranteedRef { $0.restart(isOn: item.isOn) } }
+    }
+
+    private func restartEffects() {
+        guard let plan else { return }
+        restart(plan.effects.indices)
+        for i in 0..<Project.maxTracks { slots[i].quiet = Self.ringing; slots[i].isStale = false }
     }
 
     private func renderClicks(_ track: ClickTrack, from: Int64, frames n: Int,

@@ -88,6 +88,8 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
     public var clips: [Clip]
     /// The picture you chose for it, or nil to go by its name.
     public var icon: String?
+    /// In the order the sound goes through them.
+    public var effects: [Effect] = []
 
     public init(id: UUID = UUID(), name: String, color: Int = 0, volume: Float = 1, pan: Float = 0,
                 isMuted: Bool = false, isSoloed: Bool = false, clips: [Clip] = [], icon: String? = nil) {
@@ -106,6 +108,7 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
         isSoloed = try c.decodeIfPresent(Bool.self, forKey: .isSoloed) ?? false
         clips = (try c.decodeIfPresent([Clip].self, forKey: .clips) ?? []).sorted { ($0.start, $0.end) < ($1.start, $1.end) }
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        effects = try c.decodeIfPresent([Effect].self, forKey: .effects) ?? []
     }
 
     /// Adds a clip, cutting away whatever it lands on. The audio files themselves are untouched.
@@ -127,6 +130,7 @@ public struct Project: Codable, Hashable, Sendable {
     public static let currentFormat = 1
     public static let maxTracks = 32
     public static let trackColors = 8
+    public static let maxEffects = 8
 
     public var format: Int
     public var name: String
@@ -141,6 +145,8 @@ public struct Project: Codable, Hashable, Sendable {
     /// Plays the whole song faster and higher, or slower and lower.
     public var semitones: Double = 0
     public var rate: Double { Varispeed.rate(semitones) }
+    /// Effects on the whole song.
+    public var masterEffects: [Effect] = []
 
     public init(name: String, tempo: TempoMap = TempoMap(), tracks: [Track] = [], now: Date = Date()) {
         format = Self.currentFormat
@@ -163,6 +169,7 @@ public struct Project: Codable, Hashable, Sendable {
         metronome = try c.decodeIfPresent(Bool.self, forKey: .metronome) ?? true
         countIn = try c.decodeIfPresent(Bool.self, forKey: .countIn) ?? true
         semitones = Varispeed.clamp(try c.decodeIfPresent(Double.self, forKey: .semitones) ?? 0)
+        masterEffects = try c.decodeIfPresent([Effect].self, forKey: .masterEffects) ?? []
     }
 
     public var end: Int64 { tracks.flatMap(\.clips).map(\.end).max() ?? 0 }
@@ -203,6 +210,8 @@ public struct Project: Codable, Hashable, Sendable {
         if abs(tracks[at.track].pan) < 0.2 { tracks[at.track].pan = -0.7 }
         tracks[at.track + 1].pan = -tracks[at.track].pan
         tracks[at.track + 1].volume = tracks[at.track].volume
+        // Both halves of a double should sound alike.
+        tracks[at.track + 1].effects = tracks[at.track].effects.map { $0.copy() }
         return DoubleTarget(track: id, start: clip.start, end: clip.end)
     }
 
