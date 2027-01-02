@@ -230,6 +230,18 @@ extension Project {
         }
     }
 
+    /// Every audio file the song plays from.
+    public var files: Set<String> { Set(tracks.flatMap { $0.clips.map(\.file) + [$0.frozen].compactMap { $0 } }) }
+
+    /// Unfreezes tracks whose clips or effects have changed, since what was frozen no longer matches.
+    public mutating func thaw(since old: Project) {
+        for t in tracks.indices where tracks[t].frozen != nil {
+            guard let before = old.trackIndex(tracks[t].id).map({ old.tracks[$0] }), before.frozen == tracks[t].frozen else { continue }
+            let followsTempo = tempo != old.tempo && tracks[t].effects.contains { !$0.usesOwnTime }
+            if before.clips != tracks[t].clips || before.effects != tracks[t].effects || followsTempo { tracks[t].frozen = nil }
+        }
+    }
+
     /// How long the effects ring on after the last clip, in frames of the song.
     public var tail: Int64 {
         let longest = tracks.filter { isAudible($0) && !$0.clips.isEmpty }.map { $0.effects.reduce(0) { $0 + $1.tail(tempo) } }.max() ?? 0

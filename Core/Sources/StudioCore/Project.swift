@@ -90,6 +90,8 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
     public var icon: String?
     /// In the order the sound goes through them.
     public var effects: [Effect] = []
+    /// A file of this track's clips with its effects already on them, played in their place to save work.
+    public var frozen: String?
 
     public init(id: UUID = UUID(), name: String, color: Int = 0, volume: Float = 1, pan: Float = 0,
                 isMuted: Bool = false, isSoloed: Bool = false, clips: [Clip] = [], icon: String? = nil) {
@@ -109,6 +111,7 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
         clips = (try c.decodeIfPresent([Clip].self, forKey: .clips) ?? []).sorted { ($0.start, $0.end) < ($1.start, $1.end) }
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
         effects = try c.decodeIfPresent([Effect].self, forKey: .effects) ?? []
+        frozen = try c.decodeIfPresent(String.self, forKey: .frozen)
     }
 
     /// Adds a clip, cutting away whatever it lands on. The audio files themselves are untouched.

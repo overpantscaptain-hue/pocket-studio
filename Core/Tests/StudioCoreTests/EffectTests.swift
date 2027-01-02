@@ -325,6 +325,63 @@ private func strum(_ i: Int) -> Float {
         #expect(edits > 20)
     }
 
+    @Test func frozenTracksSoundTheSame() throws {
+        let dir = try temporaryFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let chain = [Effect(.fuzz, ["level": 12]), Effect(.chorus), Effect(.disc), Effect(.reverb), Effect(.tape)]
+        var (p, s) = song(chain, seconds: 2, sound: strum)
+        p.tracks[0].pan = -0.6; p.tracks[0].volume = 0.5; p.masterVolume = 0.3
+        let live = play(p, s, frames: 144_000)
+        let url = dir.appendingPathComponent("frozen.wav")
+        try Exporter.freeze(p.tracks[0].id, of: p, sources: s, to: url)
+        s["frozen"] = try AudioSource(wav: url)
+        p.tracks[0].frozen = "frozen"
+        // Up to half a second past the end. Hiss stops there.
+        let frozen = play(p, s, frames: 144_000)
+        #expect(zip(live.l, frozen.l).prefix(118_000).allSatisfy { abs($0 - $1) < 0.0005 })
+        #expect(zip(live.r, frozen.r).prefix(118_000).allSatisfy { abs($0 - $1) < 0.0005 })
+        #expect(p.files == ["s", "frozen"])
+        let back = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        #expect(back.tracks[0].frozen == "frozen")
+        // If the file goes missing, the clips and effects play as before.
+        s["frozen"] = nil
+        #expect(play(p, s, frames: 48_000).l == Array(live.l.prefix(48_000)))
+    }
+
+    @Test func changingAFrozenTrackThawsIt() {
+        var (p, _) = song([Effect(.echo, ["sync": 3])], sound: strum)
+        p.tracks.append(Track(name: "Other"))
+        p.tracks[0].frozen = "f"
+        func stays(_ change: (inout Project) -> Void) -> Bool { var new = p; change(&new); new.thaw(since: p); return new.tracks[0].frozen != nil }
+        #expect(stays { $0.tracks[0].volume = 0.2; $0.tracks[0].isMuted = true; $0.tracks[1].effects = [Effect(.tape)]; $0.semitones = 2 })
+        #expect(!stays { $0.tracks[0].effects[0]["mix"] = 0.9 })
+        #expect(!stays { $0.tracks[0].clips[0].start = 10 })
+        #expect(!stays { $0.tempo.setBPM(70) }, "The echo follows the tempo")
+        p.tracks[0].effects[0]["sync"] = 0
+        #expect(stays { $0.tempo.setBPM(70) })
+        // Freezing again after a change isn't undone by the change.
+        #expect(stays { $0.tracks[0].effects = []; $0.tracks[0].frozen = "g" })
+    }
+
+    @Test func playingLiveSoundsLikeTheTrackWill() {
+        let chain = [Effect(.fuzz), Effect(.chorus), Effect(.echo), Effect(.reverb)]
+        let (p, s) = song(chain, seconds: 1, sound: strum)
+        let track = play(p, s, frames: 48_000), live = LiveEffects()
+        live.load(chain, tempo: p.tempo)
+        var l = (0..<48_000).map(strum), r = l
+        let edited = chain.map { var e = $0; e["mix"] = e["mix"]; return e }
+        for at in stride(from: 0, to: 48_000, by: 128) {
+            l.withUnsafeMutableBufferPointer { l in r.withUnsafeMutableBufferPointer { r in live.process(l.baseAddress! + at, r.baseAddress! + at, frames: 128) } }
+            // Changing something on the way keeps what's ringing.
+            if at % 12_800 == 0 { live.load(edited, tempo: p.tempo) }
+        }
+        // The track's effects start fully on, and live ones fade in over a few milliseconds.
+        #expect(abs(db(rms(l[24_000...])) - db(rms(track.l[24_000...]))) < 1)
+        live.load([], tempo: p.tempo)
+        var a: [Float] = [0.5, -0.5], b = a
+        live.process(&a, &b, frames: 2)
+        #expect(a == [0.5, -0.5])
+    }
+
     /// Prints how hard each effect works. One second of sound should take a small fraction of a second.
     @Test func howMuchWorkEachEffectIs() {
         for kind in EffectKind.allCases {
