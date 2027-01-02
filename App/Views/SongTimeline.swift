@@ -626,7 +626,7 @@ private struct TrackHeader: View {
                     if track.isSoloed { badge("S", Theme.yellow) }
                     if track.frozen != nil { badge("FX", Theme.ice) } else if track.effects.contains(where: \.isOn) { badge("FX", Theme.accent) }
                 }
-                .padding(.top, 4).padding(.leading, 2)
+                .padding(.top, 2).padding(.leading, 1)
             }
             TrackMeter(model: model, track: track.id).frame(width: 5).padding(.vertical, 5).padding(.trailing, 3)
         }
@@ -646,8 +646,8 @@ private struct TrackHeader: View {
     }
 
     private func badge(_ letter: String, _ color: Color) -> some View {
-        Text(letter).font(.system(size: 8, weight: .heavy)).foregroundStyle(Theme.background)
-            .frame(width: letter.count > 1 ? 16 : 12, height: 11).background(color, in: .rect(cornerRadius: 2.5))
+        Text(letter).font(.system(size: letter.count > 1 ? 7 : 8, weight: .heavy)).foregroundStyle(Theme.background)
+            .frame(width: letter.count > 1 ? 14 : 12, height: 10).background(color, in: .rect(cornerRadius: 2.5))
     }
 
     private var controls: some View {
